@@ -28,21 +28,27 @@ func NewOrchestrator(measure SimilarityMeasure, norm Normalizer, workers int) *O
 
 // Run executes the detection process in parallel.
 func (o *Orchestrator) Run(records []types.Record) []types.SimilarityResult {
-	jobs := make(chan Job, len(records)*2)
+	// Normalize each record once instead of once per pair.
+	names := make([]string, len(records))
+	for i, r := range records {
+		names[i] = o.Normalizer.Normalize(r.Attributes["name"])
+	}
+
+	jobs := make(chan [2]int, len(records)*2)
 	results := make(chan types.SimilarityResult, len(records)*2)
 	var wg sync.WaitGroup
 
 	// Start workers
 	for w := 1; w <= o.NumWorkers; w++ {
 		wg.Add(1)
-		go o.worker(jobs, results, &wg)
+		go o.worker(records, names, jobs, results, &wg)
 	}
 
 	// Generate jobs (Cartesian product for simplicity in this prototype)
 	go func() {
 		for i := 0; i < len(records); i++ {
 			for j := i + 1; j < len(records); j++ {
-				jobs <- Job{RecordA: records[i], RecordB: records[j]}
+				jobs <- [2]int{i, j}
 			}
 		}
 		close(jobs)
@@ -65,17 +71,16 @@ func (o *Orchestrator) Run(records []types.Record) []types.SimilarityResult {
 	return finalResults
 }
 
-func (o *Orchestrator) worker(jobs <-chan Job, results chan<- types.SimilarityResult, wg *sync.WaitGroup) {
+func (o *Orchestrator) worker(records []types.Record, names []string, jobs <-chan [2]int, results chan<- types.SimilarityResult, wg *sync.WaitGroup) {
 	defer wg.Done()
 	for job := range jobs {
-		nameA := o.Normalizer.Normalize(job.RecordA.Attributes["name"])
-		nameB := o.Normalizer.Normalize(job.RecordB.Attributes["name"])
-		score := o.Measure.Compare(nameA, nameB)
+		a, b := job[0], job[1]
+		score := o.Measure.Compare(names[a], names[b])
 
 		if score > 0.8 {
 			results <- types.SimilarityResult{
-				RecordA:     job.RecordA.ID,
-				RecordB:     job.RecordB.ID,
+				RecordA:     records[a].ID,
+				RecordB:     records[b].ID,
 				Score:       score,
 				Algorithm:   o.Measure.Name(),
 				IsDuplicate: true,

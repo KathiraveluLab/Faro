@@ -5,6 +5,8 @@ import (
 	"strings"
 )
 
+var unitRegex = regexp.MustCompile(`(\d+)\s*(mg|g|mcg|ml|l|milligram|gram)`)
+
 // ClinicalNormalizer handles medical-specific text normalization.
 type ClinicalNormalizer struct {
 	acronyms map[string]string
@@ -34,7 +36,6 @@ func (n *ClinicalNormalizer) Normalize(input string) string {
 	res = strings.ToLower(res)
 
 	// 4. Unit normalization (e.g., "10 mg" -> "10mg")
-	unitRegex := regexp.MustCompile(`(\d+)\s*(mg|g|mcg|ml|l|milligram|gram)`)
 	res = unitRegex.ReplaceAllStringFunc(res, func(m string) string {
 		m = strings.ReplaceAll(m, " ", "")
 		m = strings.ReplaceAll(m, "milligram", "mg")
