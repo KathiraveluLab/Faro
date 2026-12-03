@@ -54,7 +54,8 @@ func (h *Hub) Run() {
 			for client := range h.clients {
 				err := client.WriteMessage(websocket.TextMessage, message)
 				if err != nil {
-					h.unregister <- client
+					delete(h.clients, client)
+					client.Close()
 				}
 			}
 			h.mu.Unlock()
