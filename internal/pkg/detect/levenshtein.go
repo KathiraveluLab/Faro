@@ -11,7 +11,7 @@ func (l Levenshtein) Name() string {
 
 func (l Levenshtein) Compare(a, b string) float64 {
 	d := levenshteinDistance(a, b)
-	maxLength := math.Max(float64(len(a)), float64(len(b)))
+	maxLength := math.Max(float64(len([]rune(a))), float64(len([]rune(b))))
 	if maxLength == 0 {
 		return 1.0
 	}
@@ -20,15 +20,16 @@ func (l Levenshtein) Compare(a, b string) float64 {
 }
 
 func levenshteinDistance(a, b string) int {
-	f := make([]int, len(b)+1)
+	ra, rb := []rune(a), []rune(b)
+	f := make([]int, len(rb)+1)
 	for j := range f {
 		f[j] = j
 	}
-	for _, ca := range a {
+	for _, ca := range ra {
 		j := 1
 		nw := f[0]
 		f[0]++
-		for _, cb := range b {
+		for _, cb := range rb {
 			cur := f[j]
 			if ca == cb {
 				f[j] = nw
@@ -39,7 +40,7 @@ func levenshteinDistance(a, b string) int {
 			j++
 		}
 	}
-	return f[len(b)]
+	return f[len(rb)]
 }
 
 func min(a, b int) int {
