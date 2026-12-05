@@ -1,0 +1,135 @@
+package server
+
+import (
+	"encoding/json"
+	"faro/internal/pkg/types"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gorilla/websocket"
+)
+
+func tryClientCount(h *Hub) (int, bool) {
+	if !h.mu.TryLock() {
+		return 0, false
+	}
+	defer h.mu.Unlock()
+	return len(h.clients), true
+}
+
+func waitForClients(t *testing.T, h *Hub, want int) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if n, ok := tryClientCount(h); ok && n == want {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	n, ok := tryClientCount(h)
+	if !ok {
+		t.Fatalf("timed out waiting for %d hub clients (hub lock held)", want)
+	}
+	t.Fatalf("timed out waiting for %d hub clients, got %d", want, n)
+}
+
+func broadcastWithTimeout(t *testing.T, srv *Server, msg types.SimilarityResult) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() {
+		srv.BroadcastDiscovery(msg)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("BroadcastDiscovery deadlocked")
+	}
+}
+
+func readDiscovery(t *testing.T, conn *websocket.Conn) types.SimilarityResult {
+	t.Helper()
+	conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	_, payload, err := conn.ReadMessage()
+	if err != nil {
+		t.Fatalf("read broadcast message: %v", err)
+	}
+	var got types.SimilarityResult
+	if err := json.Unmarshal(payload, &got); err != nil {
+		t.Fatalf("unmarshal broadcast message: %v", err)
+	}
+	return got
+}
+
+func TestHubBroadcastRemovesDisconnectedClient(t *testing.T) {
+	srv := NewServer(nil)
+	go srv.Hub.Run()
+
+	ts := httptest.NewServer(http.HandlerFunc(srv.serveWs))
+	defer ts.Close()
+
+	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http")
+
+	deadConn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	if err != nil {
+		t.Fatalf("dial dead client: %v", err)
+	}
+	liveConn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	if err != nil {
+		deadConn.Close()
+		t.Fatalf("dial live client: %v", err)
+	}
+	defer liveConn.Close()
+
+	waitForClients(t, srv.Hub, 2)
+
+	if err := deadConn.Close(); err != nil {
+		t.Fatalf("close dead client: %v", err)
+	}
+
+	msg := types.SimilarityResult{
+		RecordA:     "REC-1",
+		RecordB:     "REC-2",
+		Score:       0.95,
+		Algorithm:   "Levenshtein",
+		IsDuplicate: true,
+	}
+
+	// On loopback TCP, the first write after peer close may succeed before RST arrives.
+	removed := false
+	for i := 0; i < 10; i++ {
+		broadcastWithTimeout(t, srv, msg)
+		got := readDiscovery(t, liveConn)
+		if got.RecordA != msg.RecordA || got.RecordB != msg.RecordB {
+			t.Fatalf("unexpected broadcast payload: %+v", got)
+		}
+		if n, ok := tryClientCount(srv.Hub); ok && n == 1 {
+			removed = true
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !removed {
+		t.Fatal("expected disconnected client to be removed from hub")
+	}
+
+	// Verify the hub still accepts new connections and broadcasts after cleanup.
+	newConn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	if err != nil {
+		t.Fatalf("dial new client after disconnect: %v", err)
+	}
+	defer newConn.Close()
+
+	waitForClients(t, srv.Hub, 2)
+	broadcastWithTimeout(t, srv, msg)
+
+	if got := readDiscovery(t, liveConn); got.RecordA != msg.RecordA {
+		t.Fatalf("live client got unexpected payload: %+v", got)
+	}
+	if got := readDiscovery(t, newConn); got.RecordA != msg.RecordA {
+		t.Fatalf("new client got unexpected payload: %+v", got)
+	}
+}
