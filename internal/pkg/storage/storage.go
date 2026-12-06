@@ -17,3 +17,11 @@ type Store interface {
 	// Close simplifies resource management.
 	Close() error
 }
+
+// duplicateKey returns a canonical key for an unordered record ID pair.
+func duplicateKey(a, b string) string {
+	if a > b {
+		a, b = b, a
+	}
+	return a + ":" + b
+}

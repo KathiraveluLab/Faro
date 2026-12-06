@@ -40,12 +40,7 @@ func (m *MemoryStore) GetRecord(id string) (types.Record, error) {
 func (m *MemoryStore) PutDuplicate(result types.SimilarityResult) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	// Canonical key to handle updates (sorted ID pair)
-	key := fmt.Sprintf("%s:%s", result.RecordA, result.RecordB)
-	if result.RecordA > result.RecordB {
-		key = fmt.Sprintf("%s:%s", result.RecordB, result.RecordA)
-	}
-	m.duplicates[key] = result
+	m.duplicates[duplicateKey(result.RecordA, result.RecordB)] = result
 	return nil
 }
 
