@@ -161,6 +161,12 @@ func (s *Server) handleResolve(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
+	dups, err := s.Store.GetDuplicates()
+	if err != nil {
+		http.Error(w, "Failed to load duplicates", http.StatusInternalServerError)
+		return
+	}
+
 	w.Header().Set("Content-Type", "text/csv")
 	w.Header().Set("Content-Disposition", "attachment;filename=faro_report.csv")
 
@@ -168,10 +174,13 @@ func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
 	defer writer.Flush()
 
 	writer.Write([]string{"Record A", "Record B", "Similarity Score", "Algorithm", "Status", "Raw Metadata"})
-	
-	// Sample data for export demo (updated with metadata)
-	writer.Write([]string{"REC001", "REC002", "100.00%", "Levenshtein", "Potential", "{}"})
-	writer.Write([]string{"PAT001", "PAT001-CON", "50.00%", "HierarchicalMetadata", "Conflict", `{"study_instance_uid":"1.2.3.4.5","series":[{"series_instance_uid":"1.2.3.4.5.1","modality":"CT"}]}`})
+	for _, d := range dups {
+		status := "Potential"
+		if d.Resolved {
+			status = "Resolved"
+		}
+		writer.Write([]string{d.RecordA, d.RecordB, fmt.Sprintf("%.2f%%", d.Score*100), d.Algorithm, status, d.Metadata})
+	}
 }
 
 // BroadcastDiscovery sends a new discovery event to all connected dashboards.

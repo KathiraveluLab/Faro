@@ -10,8 +10,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
     ws.onmessage = (event) => {
         const result = JSON.parse(event.data);
-        addDiscoveryRow(result);
-        incrementStat(statDuplicates);
+        if (addDiscoveryRow(result)) {
+            incrementStat(statDuplicates);
+        }
     };
 
     ws.onclose = () => {
@@ -37,24 +38,46 @@ document.addEventListener('DOMContentLoaded', () => {
         element.textContent = val + 1;
     }
 
+    // A pair can arrive from both /api/duplicates and the WebSocket, in either ID order.
+    const shownPairs = new Set();
+
     function addDiscoveryRow(res) {
+        const key = [res.record_a, res.record_b].sort().join('\n');
+        if (shownPairs.has(key)) {
+            return false;
+        }
+        shownPairs.add(key);
+
         const row = document.createElement('tr');
         row.innerHTML = `
-            <td>${res.RecordA} <span class="text-muted">↔</span> ${res.RecordB}</td>
-            <td><span class="similarity-badge">${(res.Score * 100).toFixed(2)}%</span></td>
-            <td>${res.Algorithm}</td>
+            <td>${res.record_a} <span class="text-muted">↔</span> ${res.record_b}</td>
+            <td><span class="similarity-badge">${(res.score * 100).toFixed(2)}%</span></td>
+            <td>${res.algorithm}</td>
             <td><span class="status">Potential</span></td>
-            <td><button class="btn btn-primary btn-sm" onclick="resolvePair('${res.RecordA}', '${res.RecordB}', this)">Resolve</button></td>
+            <td><button class="btn btn-primary btn-sm" onclick="resolvePair('${res.record_a}', '${res.record_b}', this)">Resolve</button></td>
         `;
 
-    if (res.Resolved) {
+    if (res.resolved) {
         row.style.opacity = '0.5';
         row.querySelector('.status').textContent = 'Resolved';
         row.querySelector('button').disabled = true;
     }
         discoveryBody.prepend(row);
+        return true;
     }
 
+    // Results found before this page connected were broadcast to nobody, so load them from the store.
+    async function loadDuplicates() {
+        try {
+            const resp = await fetch('/api/duplicates');
+            const dups = await resp.json();
+            (dups || []).forEach(addDiscoveryRow);
+        } catch (err) {
+            console.error('Failed to load duplicates:', err);
+        }
+    }
+
+    loadDuplicates();
     updateStats();
     setInterval(updateStats, 10000); // Poll every 10 seconds
 
