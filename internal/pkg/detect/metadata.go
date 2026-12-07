@@ -40,20 +40,23 @@ func calculateSeriesOverlap(seriesA, seriesB []types.SeriesLevel) float64 {
 		return 0.0
 	}
 
+	setA := make(map[string]struct{}, len(seriesA))
+	for _, s := range seriesA {
+		setA[s.SeriesInstanceUID] = struct{}{}
+	}
+
+	setB := make(map[string]struct{}, len(seriesB))
 	matchCount := 0
-	for _, sA := range seriesA {
-		for _, sB := range seriesB {
-			if sA.SeriesInstanceUID == sB.SeriesInstanceUID {
-				matchCount++
-				break
-			}
+	for _, s := range seriesB {
+		if _, seen := setB[s.SeriesInstanceUID]; seen {
+			continue
+		}
+		setB[s.SeriesInstanceUID] = struct{}{}
+		if _, ok := setA[s.SeriesInstanceUID]; ok {
+			matchCount++
 		}
 	}
 
-	// Simple Jaccard-like overlap for series
-	totalUnique := len(seriesA) + len(seriesB) - matchCount
-	if totalUnique == 0 {
-		return 0.0
-	}
+	totalUnique := len(setA) + len(setB) - matchCount
 	return float64(matchCount) / float64(totalUnique)
 }
