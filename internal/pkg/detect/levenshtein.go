@@ -1,7 +1,9 @@
 package detect
 
-import "math"
-
+import(
+	 "math"
+	 "unicode/utf8"
+)
 // Levenshtein implements the SimilarityMeasure interface using Levenshtein distance.
 type Levenshtein struct{}
 
@@ -11,7 +13,7 @@ func (l Levenshtein) Name() string {
 
 func (l Levenshtein) Compare(a, b string) float64 {
 	d := levenshteinDistance(a, b)
-	maxLength := math.Max(float64(len([]rune(a))), float64(len([]rune(b))))
+	maxLength := math.Max(float64(utf8.RuneCountInString(a)), float64(utf8.RuneCountInString(b)))
 	if maxLength == 0 {
 		return 1.0
 	}
@@ -20,16 +22,16 @@ func (l Levenshtein) Compare(a, b string) float64 {
 }
 
 func levenshteinDistance(a, b string) int {
-	ra, rb := []rune(a), []rune(b)
-	f := make([]int, len(rb)+1)
+	n := utf8.RuneCountInString(b)
+	f := make([]int, n+1)
 	for j := range f {
 		f[j] = j
 	}
-	for _, ca := range ra {
+	for _, ca := range a {
 		j := 1
 		nw := f[0]
 		f[0]++
-		for _, cb := range rb {
+		for _, cb := range b {
 			cur := f[j]
 			if ca == cb {
 				f[j] = nw
@@ -40,7 +42,7 @@ func levenshteinDistance(a, b string) int {
 			j++
 		}
 	}
-	return f[len(rb)]
+	return f[n]
 }
 
 func min(a, b int) int {
