@@ -1,0 +1,116 @@
+package detect
+
+import (
+	"encoding/json"
+	"testing"
+	"time"
+
+	"faro/internal/pkg/types"
+
+	"github.com/nats-io/nats-server/v2/server"
+	"github.com/nats-io/nats.go"
+)
+
+func runJetStream(t *testing.T) string {
+	t.Helper()
+	s, err := server.NewServer(&server.Options{Host: "127.0.0.1", Port: -1, JetStream: true, StoreDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	go s.Start()
+	if !s.ReadyForConnections(5 * time.Second) {
+		t.Fatal("nats server did not start")
+	}
+	t.Cleanup(s.Shutdown)
+	return s.ClientURL()
+}
+
+func TestSubscribeResultsReceivesWorkerPublish(t *testing.T) {
+	url := runJetStream(t)
+	o, err := NewNatsOrchestrator(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer o.Close()
+
+	// Publish the way cmd/worker does: core NATS, no JetStream ack.
+	nc, err := nats.Connect(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer nc.Close()
+	publish := func(data []byte) {
+		t.Helper()
+		if err := nc.Publish(ResultSubject, data); err != nil {
+			t.Fatal(err)
+		}
+		if err := nc.Flush(); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// js.Publish waits until the stream has stored it, so it is older than the consumer.
+	stale, _ := json.Marshal(types.SimilarityResult{RecordA: "OLD1", RecordB: "OLD2"})
+	if _, err := o.js.Publish(ResultSubject, stale); err != nil {
+		t.Fatal(err)
+	}
+
+	got := make(chan types.SimilarityResult, 10)
+	if err := o.SubscribeResults(func(res types.SimilarityResult) { got <- res }); err != nil {
+		t.Fatal(err)
+	}
+
+	want := types.SimilarityResult{RecordA: "REC017", RecordB: "REC018", Score: 0.94, Algorithm: "Levenshtein", IsDuplicate: true}
+	data, _ := json.Marshal(want)
+	publish([]byte("not json"))
+	publish(data)
+
+	select {
+	case res := <-got:
+		if res != want {
+			t.Errorf("got %+v, want %+v (a stale or malformed message came first)", res, want)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("handler never received the worker result")
+	}
+
+	// A JetStream consumer that saw both messages and acked or terminated each one.
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		var consumers []*nats.ConsumerInfo
+		for ci := range o.js.ConsumersInfo(StreamName) {
+			consumers = append(consumers, ci)
+		}
+		if len(consumers) == 1 && consumers[0].Delivered.Consumer == 2 && consumers[0].NumAckPending == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			for _, ci := range consumers {
+				t.Logf("consumer %s: delivered %d, ack pending %d", ci.Name, ci.Delivered.Consumer, ci.NumAckPending)
+			}
+			t.Fatalf("want one consumer with 2 delivered and none pending, got %d consumers", len(consumers))
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+func TestPublishJobsStoresEveryPair(t *testing.T) {
+	o, err := NewNatsOrchestrator(runJetStream(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer o.Close()
+
+	records := []types.Record{{ID: "A"}, {ID: "B"}, {ID: "C"}}
+	if err := o.PublishJobs(records); err != nil {
+		t.Fatal(err)
+	}
+
+	info, err := o.js.StreamInfo(StreamName, &nats.StreamInfoRequest{SubjectsFilter: JobSubject})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := info.State.Subjects[JobSubject]; n != 3 {
+		t.Errorf("stream holds %d job messages, want 3", n)
+	}
+}

@@ -5,7 +5,6 @@ import (
 	"faro/internal/pkg/types"
 	"fmt"
 	"github.com/nats-io/nats.go"
-	"time"
 )
 
 const (
@@ -31,17 +30,21 @@ func NewNatsOrchestrator(url string) (*NatsOrchestrator, error) {
 		return nil, err
 	}
 
-	// Ensure stream exists
-	_, err = js.AddStream(&nats.StreamConfig{
-		Name:     StreamName,
-		Subjects: []string{JobSubject, ResultSubject},
-	})
-	if err != nil {
+	if err := EnsureStream(js); err != nil {
 		// Stream might already exist
 		fmt.Printf("Stream info: %v\n", err)
 	}
 
 	return &NatsOrchestrator{nc: nc, js: js}, nil
+}
+
+// EnsureStream creates the FARO stream that the master and the worker share.
+func EnsureStream(js nats.JetStreamContext) error {
+	_, err := js.AddStream(&nats.StreamConfig{
+		Name:     StreamName,
+		Subjects: []string{JobSubject, ResultSubject},
+	})
+	return err
 }
 
 // PublishJobs pushes record pairs into the JetStream for workers to process.
@@ -59,28 +62,19 @@ func (o *NatsOrchestrator) PublishJobs(records []types.Record) error {
 	return nil
 }
 
-// ConsumeResults listens for similarity results published by workers.
-func (o *NatsOrchestrator) ConsumeResults(timeout time.Duration) ([]types.SimilarityResult, error) {
-	var results []types.SimilarityResult
-	sub, err := o.nc.SubscribeSync(ResultSubject)
-	if err != nil {
-		return nil, err
-	}
-	defer sub.Unsubscribe()
-
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		msg, err := sub.NextMsg(200 * time.Millisecond)
-		if err != nil {
-			continue // No message yet, wait until deadline
-		}
+// SubscribeResults calls handle for each result workers publish from now on, until Close.
+func (o *NatsOrchestrator) SubscribeResults(handle func(types.SimilarityResult)) error {
+	_, err := o.js.Subscribe(ResultSubject, func(msg *nats.Msg) {
 		var res types.SimilarityResult
-		if err := json.Unmarshal(msg.Data, &res); err == nil {
-			results = append(results, res)
+		if err := json.Unmarshal(msg.Data, &res); err != nil {
+			fmt.Printf("Skipping bad result message: %v\n", err)
+			msg.Term()
+			return
 		}
-	}
-
-	return results, nil
+		handle(res)
+		msg.Ack()
+	}, nats.DeliverNew(), nats.ManualAck())
+	return err
 }
 
 func (o *NatsOrchestrator) Close() {

@@ -33,8 +33,13 @@ func main() {
 		return
 	}
 
+	// The worker can start before the master has created the stream.
+	if err := detect.EnsureStream(js); err != nil {
+		fmt.Printf("Stream info: %v\n", err)
+	}
+
 	// Create pull subscriber for comparison jobs
-	sub, err := js.PullSubscribe(detect.JobSubject, "faro-worker", nats.Durable("faro-worker-durable"))
+	sub, err := js.PullSubscribe(detect.JobSubject, "faro-worker")
 	if err != nil {
 		fmt.Printf("Error: %v\n", err)
 		return

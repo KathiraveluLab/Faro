@@ -6,8 +6,11 @@ import (
 	"faro/internal/pkg/server"
 	"faro/internal/pkg/source"
 	"faro/internal/pkg/storage"
+	"faro/internal/pkg/types"
 	"fmt"
+	"os"
 
+	"github.com/nats-io/nats.go"
 	_ "modernc.org/sqlite"
 )
 
@@ -94,12 +97,27 @@ func main() {
 	}
 
 	// 6. Distributed Mode (Phase 6)
-	natsURL := "nats://localhost:4222"
+	natsURL := os.Getenv("NATS_URL")
+	if natsURL == "" {
+		natsURL = nats.DefaultURL
+	}
 	natsOrch, err := detect.NewNatsOrchestrator(natsURL)
-	if err == nil {
+	if err != nil {
+		fmt.Printf("\nNATS not available at %s, running locally only: %v\n", natsURL, err)
+	} else {
 		fmt.Printf("\nNATS found at %s. Distributing jobs...\n", natsURL)
 		defer natsOrch.Close()
-		natsOrch.PublishJobs(records)
+		// Subscribe before publishing jobs: DeliverNew skips results sent earlier.
+		err = natsOrch.SubscribeResults(func(res types.SimilarityResult) {
+			fmt.Printf("Worker result! [%s <-> %s] Similarity: %.2f%%\n", res.RecordA, res.RecordB, res.Score*100)
+			store.PutDuplicate(res)
+			srv.BroadcastDiscovery(res)
+		})
+		if err != nil {
+			fmt.Printf("Could not subscribe to worker results: %v\n", err)
+		} else if err := natsOrch.PublishJobs(records); err != nil {
+			fmt.Printf("Publishing jobs failed: %v\n", err)
+		}
 	}
 
 	fmt.Println("\nEngine is running. Dashboard active at http://localhost:8089")
