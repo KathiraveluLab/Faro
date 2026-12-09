@@ -30,17 +30,21 @@ func NewNatsOrchestrator(url string) (*NatsOrchestrator, error) {
 		return nil, err
 	}
 
-	// Ensure stream exists
-	_, err = js.AddStream(&nats.StreamConfig{
-		Name:     StreamName,
-		Subjects: []string{JobSubject, ResultSubject},
-	})
-	if err != nil {
+	if err := EnsureStream(js); err != nil {
 		// Stream might already exist
 		fmt.Printf("Stream info: %v\n", err)
 	}
 
 	return &NatsOrchestrator{nc: nc, js: js}, nil
+}
+
+// EnsureStream creates the FARO stream that the master and the worker share.
+func EnsureStream(js nats.JetStreamContext) error {
+	_, err := js.AddStream(&nats.StreamConfig{
+		Name:     StreamName,
+		Subjects: []string{JobSubject, ResultSubject},
+	})
+	return err
 }
 
 // PublishJobs pushes record pairs into the JetStream for workers to process.

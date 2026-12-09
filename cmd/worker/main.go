@@ -34,7 +34,7 @@ func main() {
 	}
 
 	// The worker can start before the master has created the stream.
-	if _, err := js.AddStream(&nats.StreamConfig{Name: detect.StreamName, Subjects: []string{detect.JobSubject, detect.ResultSubject}}); err != nil {
+	if err := detect.EnsureStream(js); err != nil {
 		fmt.Printf("Stream info: %v\n", err)
 	}
 
