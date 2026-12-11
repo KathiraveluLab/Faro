@@ -5,20 +5,29 @@ import (
 	"strings"
 )
 
-var unitRegex = regexp.MustCompile(`(\d+)\s*(mg|g|mcg|ml|l|milligram|gram)`)
+var unitRegex = regexp.MustCompile(`(\d+)\s*(milligram|gram|mcg|mg|ml|g|l)\b`)
 
 // ClinicalNormalizer handles medical-specific text normalization.
 type ClinicalNormalizer struct {
-	acronyms map[string]string
+	acronyms     map[string]string
+	acronymRegex *regexp.Regexp
 }
 
 func NewClinicalNormalizer() *ClinicalNormalizer {
+	acronyms := map[string]string{
+		"ASA":  "Aspirin",
+		"APAP": "Acetaminophen",
+		"HCTZ": "Hydrochlorothiazide",
+	}
+	keys := make([]string, 0, len(acronyms))
+	for k := range acronyms {
+		keys = append(keys, regexp.QuoteMeta(k))
+	}
 	return &ClinicalNormalizer{
-		acronyms: map[string]string{
-			"ASA":  "Aspirin",
-			"APAP": "Acetaminophen",
-			"HCTZ": "Hydrochlorothiazide",
-		},
+		acronyms: acronyms,
+		// \b makes sure an acronym only matches as a whole word,
+		// so "ASAP" is left alone but "ASA" is expanded.
+		acronymRegex: regexp.MustCompile(`\b(` + strings.Join(keys, "|") + `)\b`),
 	}
 }
 
@@ -26,11 +35,10 @@ func (n *ClinicalNormalizer) Normalize(input string) string {
 	// 1. Convert to uppercase for acronym matching, then process
 	upper := strings.ToUpper(strings.TrimSpace(input))
 
-	// 2. Expand acronyms
-	res := upper
-	for k, v := range n.acronyms {
-		res = strings.ReplaceAll(res, k, strings.ToUpper(v))
-	}
+	// 2. Expand acronyms (whole words only)
+	res := n.acronymRegex.ReplaceAllStringFunc(upper, func(m string) string {
+		return strings.ToUpper(n.acronyms[m])
+	})
 
 	// 3. Lowercase for general similarity
 	res = strings.ToLower(res)
