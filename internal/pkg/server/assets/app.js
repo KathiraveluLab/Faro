@@ -50,12 +50,18 @@ document.addEventListener('DOMContentLoaded', () => {
 
         const row = document.createElement('tr');
         row.innerHTML = `
-            <td>${res.record_a} <span class="text-muted">↔</span> ${res.record_b}</td>
-            <td><span class="similarity-badge">${(res.score * 100).toFixed(2)}%</span></td>
-            <td>${res.algorithm}</td>
+            <td><span class="text-muted">↔</span></td>
+            <td><span class="similarity-badge"></span></td>
+            <td></td>
             <td><span class="status">Potential</span></td>
-            <td><button class="btn btn-primary btn-sm" onclick="resolvePair('${res.record_a}', '${res.record_b}', this)">Resolve</button></td>
+            <td><button class="btn btn-primary btn-sm">Resolve</button></td>
         `;
+        row.cells[0].prepend(`${res.record_a} `);
+        row.cells[0].append(` ${res.record_b}`);
+        row.querySelector('.similarity-badge').textContent = `${(res.score * 100).toFixed(2)}%`;
+        row.cells[2].textContent = res.algorithm;
+        const btn = row.querySelector('button');
+        btn.addEventListener('click', () => resolvePair(res.record_a, res.record_b, btn));
 
     if (res.resolved) {
         row.style.opacity = '0.5';
