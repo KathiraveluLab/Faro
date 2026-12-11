@@ -56,7 +56,7 @@ func (s *BadgerStore) PutDuplicate(result types.SimilarityResult) error {
 		return err
 	}
 
-	key := fmt.Sprintf("dup:%s:%s", result.RecordA, result.RecordB)
+	key := "dup:" + duplicateKey(result.RecordA, result.RecordB)
 	return s.db.Update(func(txn *badger.Txn) error {
 		return txn.Set([]byte(key), data)
 	})
