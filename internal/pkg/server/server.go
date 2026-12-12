@@ -91,9 +91,27 @@ func (s *Server) serveWs(w http.ResponseWriter, r *http.Request) {
 	s.Hub.register <- conn
 }
 
+func writeJSON(w http.ResponseWriter, v any) {
+	data, err := json.Marshal(v)
+	if err != nil {
+		http.Error(w, "Failed to encode response", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Write(data)
+}
+
 func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
-	records, _ := s.Store.ListRecords()
-	dups, _ := s.Store.GetDuplicates()
+	records, err := s.Store.ListRecords()
+	if err != nil {
+		http.Error(w, "Failed to load records", http.StatusInternalServerError)
+		return
+	}
+	dups, err := s.Store.GetDuplicates()
+	if err != nil {
+		http.Error(w, "Failed to load duplicates", http.StatusInternalServerError)
+		return
+	}
 
 	var potential, resolved int
 	for _, d := range dups {
@@ -104,7 +122,7 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	json.NewEncoder(w).Encode(map[string]interface{}{
+	writeJSON(w, map[string]interface{}{
 		"total_records": len(records),
 		"duplicates":    potential,
 		"resolved":      resolved,
@@ -112,8 +130,15 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDuplicates(w http.ResponseWriter, r *http.Request) {
-	dups, _ := s.Store.GetDuplicates()
-	json.NewEncoder(w).Encode(dups)
+	dups, err := s.Store.GetDuplicates()
+	if err != nil {
+		http.Error(w, "Failed to load duplicates", http.StatusInternalServerError)
+		return
+	}
+	if dups == nil {
+		dups = []types.SimilarityResult{}
+	}
+	writeJSON(w, dups)
 }
 
 func (s *Server) handleResolve(w http.ResponseWriter, r *http.Request) {
@@ -133,7 +158,11 @@ func (s *Server) handleResolve(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Find and update the duplicate
-	dups, _ := s.Store.GetDuplicates()
+	dups, err := s.Store.GetDuplicates()
+	if err != nil {
+		http.Error(w, "Failed to load duplicates", http.StatusInternalServerError)
+		return
+	}
 	var found *types.SimilarityResult
 	for _, d := range dups {
 		if (d.RecordA == req.RecordA && d.RecordB == req.RecordB) ||
@@ -143,18 +172,24 @@ func (s *Server) handleResolve(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	var toSave types.SimilarityResult
 	if found != nil {
 		found.Resolved = true
-		s.Store.PutDuplicate(*found)
+		toSave = *found
 	} else {
 		// If not found, create a new resolved entry (unlikely but safe)
-		s.Store.PutDuplicate(types.SimilarityResult{
+		toSave = types.SimilarityResult{
 			RecordA:     req.RecordA,
 			RecordB:     req.RecordB,
 			Resolved:    true,
 			IsDuplicate: true,
 			Algorithm:   "Manual",
-		})
+		}
+	}
+
+	if err := s.Store.PutDuplicate(toSave); err != nil {
+		http.Error(w, "Failed to save duplicate resolution", http.StatusInternalServerError)
+		return
 	}
 
 	w.WriteHeader(http.StatusOK)
