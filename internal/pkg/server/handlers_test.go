@@ -41,6 +41,14 @@ func (s stubStore) PutDuplicate(res types.SimilarityResult) error {
 
 func TestHandlersReturn500OnStoreError(t *testing.T) {
 	dbErr := errors.New("store unavailable")
+	seededStore := storage.NewMemoryStore()
+	_ = seededStore.PutDuplicate(types.SimilarityResult{
+		RecordA:     "REC001",
+		RecordB:     "REC002",
+		Score:       0.9,
+		Algorithm:   "Levenshtein",
+		IsDuplicate: true,
+	})
 
 	tests := []struct {
 		name    string
@@ -80,7 +88,15 @@ func TestHandlersReturn500OnStoreError(t *testing.T) {
 			body:    `{"record_a":"REC001","record_b":"REC002"}`,
 		},
 		{
-			name:    "resolve_put_duplicate_error",
+			name:    "resolve_put_duplicate_error_existing",
+			store:   stubStore{Store: seededStore, putErr: dbErr},
+			handler: func(s *Server) http.HandlerFunc { return s.handleResolve },
+			method:  http.MethodPost,
+			path:    "/api/resolve",
+			body:    `{"record_a":"REC001","record_b":"REC002"}`,
+		},
+		{
+			name:    "resolve_put_duplicate_error_manual",
 			store:   stubStore{Store: storage.NewMemoryStore(), putErr: dbErr},
 			handler: func(s *Server) http.HandlerFunc { return s.handleResolve },
 			method:  http.MethodPost,
