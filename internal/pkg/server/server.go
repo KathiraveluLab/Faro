@@ -15,7 +15,6 @@ import (
 var upgrader = websocket.Upgrader{
 	ReadBufferSize:  1024,
 	WriteBufferSize: 1024,
-	CheckOrigin: func(r *http.Request) bool { return true },
 }
 
 // Hub maintains the set of active clients and broadcasts messages to the clients.

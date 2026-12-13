@@ -8,6 +8,8 @@ import (
 
 	"faro/internal/pkg/storage"
 	"faro/internal/pkg/types"
+
+	"github.com/gorilla/websocket"
 )
 
 func postResolve(t *testing.T, srv *Server, contentType, body string) int {
@@ -68,4 +70,28 @@ func TestResolveStoredPair(t *testing.T) {
 	if !isResolved(t, store) {
 		t.Error("pair not marked resolved")
 	}
+}
+
+func TestWebSocketChecksOrigin(t *testing.T) {
+	srv := NewServer(nil)
+	go srv.Hub.Run()
+	ts := httptest.NewServer(http.HandlerFunc(srv.serveWs))
+	defer ts.Close()
+	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http")
+
+	conn, resp, err := websocket.DefaultDialer.Dial(wsURL, http.Header{"Origin": {"http://evil.example"}})
+	if err == nil {
+		conn.Close()
+		t.Fatal("handshake from http://evil.example succeeded")
+	}
+	if resp == nil || resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("handshake from http://evil.example: resp = %v, err = %v; want 403", resp, err)
+	}
+	resp.Body.Close()
+
+	conn, _, err = websocket.DefaultDialer.Dial(wsURL, http.Header{"Origin": {ts.URL}})
+	if err != nil {
+		t.Fatalf("same-origin handshake failed: %v", err)
+	}
+	conn.Close()
 }
