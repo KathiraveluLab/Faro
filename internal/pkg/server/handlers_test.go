@@ -95,20 +95,13 @@ func TestHandlersReturn500OnStoreError(t *testing.T) {
 			path:    "/api/resolve",
 			body:    `{"record_a":"REC001","record_b":"REC002"}`,
 		},
-		{
-			name:    "resolve_put_duplicate_error_manual",
-			store:   stubStore{Store: storage.NewMemoryStore(), putErr: dbErr},
-			handler: func(s *Server) http.HandlerFunc { return s.handleResolve },
-			method:  http.MethodPost,
-			path:    "/api/resolve",
-			body:    `{"record_a":"REC001","record_b":"REC002"}`,
-		},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := NewServer(tc.store)
 			req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
+			req.Header.Set("Content-Type", "application/json")
 			rec := httptest.NewRecorder()
 			tc.handler(srv)(rec, req)
 			if rec.Code != http.StatusInternalServerError {

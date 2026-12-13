@@ -7,6 +7,7 @@ import (
 	"faro/internal/pkg/types"
 	"fmt"
 	"github.com/gorilla/websocket"
+	"mime"
 	"net/http"
 	"sync"
 )
@@ -146,6 +147,11 @@ func (s *Server) handleResolve(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	// A form or text/plain POST needs no CORS preflight, so any site could send one.
+	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
+		http.Error(w, "Content-Type must be application/json", http.StatusUnsupportedMediaType)
+		return
+	}
 
 	var req struct {
 		RecordA string `json:"record_a"`
@@ -172,22 +178,12 @@ func (s *Server) handleResolve(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	var toSave types.SimilarityResult
-	if found != nil {
-		found.Resolved = true
-		toSave = *found
-	} else {
-		// If not found, create a new resolved entry (unlikely but safe)
-		toSave = types.SimilarityResult{
-			RecordA:     req.RecordA,
-			RecordB:     req.RecordB,
-			Resolved:    true,
-			IsDuplicate: true,
-			Algorithm:   "Manual",
-		}
+	if found == nil {
+		http.Error(w, "Pair not found", http.StatusNotFound)
+		return
 	}
-
-	if err := s.Store.PutDuplicate(toSave); err != nil {
+	found.Resolved = true
+	if err := s.Store.PutDuplicate(*found); err != nil {
 		http.Error(w, "Failed to save duplicate resolution", http.StatusInternalServerError)
 		return
 	}
