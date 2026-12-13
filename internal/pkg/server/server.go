@@ -9,6 +9,7 @@ import (
 	"github.com/gorilla/websocket"
 	"mime"
 	"net/http"
+	"strings"
 	"sync"
 )
 
@@ -209,8 +210,16 @@ func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
 		if d.Resolved {
 			status = "Resolved"
 		}
-		writer.Write([]string{d.RecordA, d.RecordB, fmt.Sprintf("%.2f%%", d.Score*100), d.Algorithm, status, d.Metadata})
+		writer.Write([]string{csvSafe(d.RecordA), csvSafe(d.RecordB), fmt.Sprintf("%.2f%%", d.Score*100), csvSafe(d.Algorithm), status, csvSafe(d.Metadata)})
 	}
+}
+
+// Excel and Sheets treat a cell starting with one of these as a formula.
+func csvSafe(s string) string {
+	if s != "" && strings.ContainsRune("=+-@\t\r", rune(s[0])) {
+		return "'" + s
+	}
+	return s
 }
 
 // BroadcastDiscovery sends a new discovery event to all connected dashboards.

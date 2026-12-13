@@ -1,8 +1,10 @@
 package server
 
 import (
+	"encoding/csv"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -94,4 +96,29 @@ func TestWebSocketChecksOrigin(t *testing.T) {
 		t.Fatalf("same-origin handshake failed: %v", err)
 	}
 	conn.Close()
+}
+
+func TestExportNeutralisesFormulas(t *testing.T) {
+	store := storage.NewMemoryStore()
+	if err := store.PutDuplicate(types.SimilarityResult{RecordA: `=HYPERLINK("https://example.com","open")`, RecordB: "+1", Score: 0.5, Algorithm: "-1", IsDuplicate: true, Metadata: "@x"}); err != nil {
+		t.Fatal(err)
+	}
+
+	rec := httptest.NewRecorder()
+	NewServer(store).handleExport(rec, httptest.NewRequest(http.MethodGet, "/api/export", nil))
+
+	rows, err := csv.NewReader(rec.Body).ReadAll()
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("rows = %q, err = %v; want header and one row", rows, err)
+	}
+	want := []string{`'=HYPERLINK("https://example.com","open")`, "'+1", "50.00%", "'-1", "Potential", "'@x"}
+	if !reflect.DeepEqual(rows[1], want) {
+		t.Errorf("row = %q, want %q", rows[1], want)
+	}
+
+	for in, want := range map[string]string{"\tx": "'\tx", "\rx": "'\rx", "": "", "REC001": "REC001", `{"modality":"CT"}`: `{"modality":"CT"}`} {
+		if got := csvSafe(in); got != want {
+			t.Errorf("csvSafe(%q) = %q, want %q", in, got, want)
+		}
+	}
 }
