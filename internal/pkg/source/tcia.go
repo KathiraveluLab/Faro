@@ -5,19 +5,32 @@ import (
 	"faro/internal/pkg/types"
 	"fmt"
 	"net/http"
+	"net/url"
+	"time"
 )
+
+const defaultTciaTimeout = 30 * time.Second
 
 // TciaSource implements the Source interface for The Cancer Imaging Archive REST API.
 type TciaSource struct {
 	BaseURL string
 	APIKey  string
+	Client  *http.Client
 }
 
 func NewTciaSource(baseURL, apiKey string) *TciaSource {
 	return &TciaSource{
 		BaseURL: baseURL,
 		APIKey:  apiKey,
+		Client:  &http.Client{Timeout: defaultTciaTimeout},
 	}
+}
+
+func (s *TciaSource) httpClient() *http.Client {
+	if s.Client != nil {
+		return s.Client
+	}
+	return &http.Client{Timeout: defaultTciaTimeout}
 }
 
 func (s *TciaSource) FetchRecords() ([]types.Record, error) {
@@ -43,8 +56,17 @@ func (s *TciaSource) FetchMetadata(patientID string) (types.MedicalImageMetadata
 }
 
 func (s *TciaSource) getStudies(patientID string) ([]types.StudyLevel, error) {
-	url := fmt.Sprintf("%s/getPatientStudy?PatientID=%s&format=json", s.BaseURL, patientID)
-	req, err := http.NewRequest("GET", url, nil)
+	base, err := url.Parse(s.BaseURL)
+	if err != nil {
+		return nil, err
+	}
+	endpoint := base.JoinPath("getPatientStudy")
+	q := endpoint.Query()
+	q.Set("PatientID", patientID)
+	q.Set("format", "json")
+	endpoint.RawQuery = q.Encode()
+
+	req, err := http.NewRequest(http.MethodGet, endpoint.String(), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -53,8 +75,7 @@ func (s *TciaSource) getStudies(patientID string) ([]types.StudyLevel, error) {
 		req.Header.Add("api-key", s.APIKey)
 	}
 
-	client := &http.Client{}
-	resp, err := client.Do(req)
+	resp, err := s.httpClient().Do(req)
 	if err != nil {
 		return nil, err
 	}
