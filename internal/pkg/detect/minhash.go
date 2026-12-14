@@ -13,6 +13,9 @@ const (
 // MinHash implements the SimilarityMeasure interface. It estimates the Jaccard
 // similarity of the character shingles of two strings by comparing short
 // MinHash signatures, instead of comparing the full shingle sets.
+//
+// Create one with NewMinHash. The zero value has no hash functions, so
+// Compare on it always returns 0.
 type MinHash struct {
 	shingleSize int
 	seeds       []uint64
@@ -50,6 +53,9 @@ func (m *MinHash) Compare(a, b string) float64 {
 		return 0.0
 	}
 	sa, sb := m.Signature(a), m.Signature(b)
+	if len(sa) == 0 {
+		return 0.0 // zero-value MinHash; avoids dividing 0 by 0
+	}
 	same := 0
 	for i := range sa {
 		if sa[i] == sb[i] {
@@ -60,8 +66,13 @@ func (m *MinHash) Compare(a, b string) float64 {
 }
 
 // Signature returns the MinHash signature of s: for each hash function, the
-// smallest hash value seen over all shingles of s.
+// smallest hash value seen over all shingles of s. It returns nil for an empty
+// string, so callers (such as an LSH index) must skip empty text instead of
+// treating all empty records as identical.
 func (m *MinHash) Signature(s string) []uint64 {
+	if s == "" {
+		return nil
+	}
 	sig := make([]uint64, len(m.seeds))
 	for i := range sig {
 		sig[i] = math.MaxUint64

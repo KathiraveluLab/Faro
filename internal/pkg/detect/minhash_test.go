@@ -76,3 +76,16 @@ func TestMinHashSignatureIsDeterministic(t *testing.T) {
 		}
 	}
 }
+
+func TestMinHashZeroValueReturnsZero(t *testing.T) {
+	var m MinHash
+	if got := m.Compare("abc", "abc"); got != 0 {
+		t.Errorf("zero-value Compare = %v, want 0", got)
+	}
+}
+
+func TestMinHashSignatureOfEmptyStringIsNil(t *testing.T) {
+	if sig := NewMinHash(16, 3).Signature(""); sig != nil {
+		t.Errorf("Signature(\"\") = %v, want nil", sig)
+	}
+}
