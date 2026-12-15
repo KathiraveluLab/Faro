@@ -3,6 +3,7 @@ package detect
 import (
 	"fmt"
 	"math/rand"
+	"strings"
 	"testing"
 
 	"faro/internal/pkg/types"
@@ -32,6 +33,10 @@ func TestRunMatchesPairwise(t *testing.T) {
 		for j := i + 1; j < len(records); j++ {
 			a := norm.Normalize(records[i].Attributes["name"])
 			b := norm.Normalize(records[j].Attributes["name"])
+			// The second field in each normalized synthetic name is its dose.
+			if strings.Fields(a)[1] != strings.Fields(b)[1] {
+				continue
+			}
 			if score := measure.Compare(a, b); score > 0.8 {
 				want[[2]string{records[i].ID, records[j].ID}] = score
 			}
@@ -63,5 +68,34 @@ func BenchmarkOrchestratorRun(b *testing.B) {
 				o.Run(records)
 			}
 		})
+	}
+}
+
+func TestMedicationPairs(t *testing.T) {
+	o := NewOrchestrator(Levenshtein{}, NewClinicalNormalizer(), 2)
+	for _, tc := range []struct {
+		a, b, patientB string
+		match          bool
+	}{
+		{"Atorvastatin 20mg", "Atorvastatin 20mg", "Bob", false},
+		{"Atorvastatin 20mg", "Atorvastatin 40mg", "Alice", false},
+		{"Metformin 500mg", "Metformin 850 mg", "Alice", false},
+		{"Warfarin 1.5 mg", "Warfarin 2.5 mg", "Alice", false},
+		{"Metformin 500mg", "Glucophage 500 mg", " alice ", true},
+		{"Lisinopril 10mg", "Prinivil 10 mg", "Alice", true},
+		{"Atorvastatin 20mg", "Lipitor 20 mg", "Alice", true},
+		{"Amoxicillin 500mg", "Amoxil 500 mg", "Alice", true},
+		{"Ibuprofen 400mg", "Advil 400 mg", "Alice", true},
+		{"Atorvastatin 40mg", "Atorvastaten 40 mg", "Alice", true},
+		{"ASA 81mg", "Aspirin 81 mg", "", true},
+		{"Advil PM 400mg", "Ibuprofen 400mg", "Alice", false},
+	} {
+		got := o.Run([]types.Record{
+			{ID: "a", Attributes: map[string]string{"patient": "Alice", "name": tc.a}},
+			{ID: "b", Attributes: map[string]string{"patient": tc.patientB, "name": tc.b}},
+		})
+		if (len(got) > 0) != tc.match {
+			t.Errorf("%q vs %q (patient %q): got %v, want match %t", tc.a, tc.b, tc.patientB, got, tc.match)
+		}
 	}
 }
