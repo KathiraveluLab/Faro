@@ -4,7 +4,10 @@ import (
 	"database/sql"
 	"faro/internal/pkg/types"
 	"fmt"
+	"regexp"
 )
+
+var validTableName = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
 
 // SqlSource implements the Source interface for clinical SQL databases.
 type SqlSource struct {
@@ -20,6 +23,13 @@ func NewSqlSource(db *sql.DB, tableName string) *SqlSource {
 }
 
 func (s *SqlSource) FetchRecords() ([]types.Record, error) {
+	if s == nil || s.db == nil {
+		return nil, fmt.Errorf("sql source database is nil")
+	}
+	if !validTableName.MatchString(s.tableName) {
+		return nil, fmt.Errorf("invalid table name %q", s.tableName)
+	}
+
 	query := fmt.Sprintf("SELECT id, source, patient_name, record_text FROM %s", s.tableName)
 	rows, err := s.db.Query(query)
 	if err != nil {
@@ -41,6 +51,9 @@ func (s *SqlSource) FetchRecords() ([]types.Record, error) {
 				"patient": patient,
 			},
 		})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
 	return records, nil
 }
