@@ -73,9 +73,9 @@ func main() {
 				}
 
 				// Perform comparison
-				nameA := normalizer.Normalize(job.RecordA.Attributes["name"])
-				nameB := normalizer.Normalize(job.RecordB.Attributes["name"])
-				score := measure.Compare(nameA, nameB)
+				a := detect.Prepare(job.RecordA, normalizer)
+				b := detect.Prepare(job.RecordB, normalizer)
+				score := a.Score(b, measure)
 
 				if score > 0.8 {
 					result := types.SimilarityResult{
@@ -89,7 +89,7 @@ func main() {
 					nc.Publish(detect.ResultSubject, data)
 					fmt.Printf("Duplicate Found: %s <-> %s (%.2f)\n", job.RecordA.ID, job.RecordB.ID, score)
 				}
-				
+
 				// Acknowledge the message
 				msg.Ack()
 			}

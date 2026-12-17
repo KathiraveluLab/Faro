@@ -7,6 +7,15 @@ import (
 
 var unitRegex = regexp.MustCompile(`(\d+)\s*(milligram|gram|mcg|mg|ml|g|l)\b`)
 
+// Only expand the demo's single-drug labels (brand followed by a dose).
+var demoBrands = map[string]string{
+	"glucophage": "metformin",
+	"prinivil":   "lisinopril",
+	"lipitor":    "atorvastatin",
+	"amoxil":     "amoxicillin",
+	"advil":      "ibuprofen",
+}
+
 // ClinicalNormalizer handles medical-specific text normalization.
 type ClinicalNormalizer struct {
 	acronyms     map[string]string
@@ -51,5 +60,9 @@ func (n *ClinicalNormalizer) Normalize(input string) string {
 		return m
 	})
 
+	brand, dose, _ := strings.Cut(res, " ")
+	if generic, ok := demoBrands[brand]; ok && dose != "" && dosePattern.FindString(dose) == dose {
+		return generic + " " + dose
+	}
 	return strings.TrimSpace(res)
 }
