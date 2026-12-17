@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"faro/internal/pkg/detect"
 	"faro/internal/pkg/types"
 	"fmt"
@@ -18,31 +20,39 @@ func main() {
 		natsURL = nats.DefaultURL
 	}
 
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	if err := run(ctx, natsURL); err != nil {
+		fmt.Printf("Error: %v\n", err)
+		stop()
+		os.Exit(1)
+	}
+}
+
+// run processes comparison jobs until ctx is cancelled. opts are passed to nats.Connect.
+func run(ctx context.Context, natsURL string, opts ...nats.Option) error {
 	fmt.Printf("Faro Distributed Worker starting. Connecting to NATS at %s...\n", natsURL)
 
-	nc, err := nats.Connect(natsURL)
+	// Keep trying to reach NATS, at startup and after an outage, instead of giving up.
+	opts = append([]nats.Option{nats.RetryOnFailedConnect(true), nats.MaxReconnects(-1)}, opts...)
+	nc, err := nats.Connect(natsURL, opts...)
 	if err != nil {
-		fmt.Printf("Error: %v\n", err)
-		return
+		return err
 	}
 	defer nc.Close()
 
 	js, err := nc.JetStream()
 	if err != nil {
-		fmt.Printf("Error: %v\n", err)
-		return
+		return err
 	}
 
-	// The worker can start before the master has created the stream.
-	if err := detect.EnsureStream(js); err != nil {
-		fmt.Printf("Stream info: %v\n", err)
-	}
-
-	// Create pull subscriber for comparison jobs
-	sub, err := js.PullSubscribe(detect.JobSubject, "faro-worker")
+	sub, err := subscribeJobs(ctx, js)
 	if err != nil {
-		fmt.Printf("Error: %v\n", err)
-		return
+		if ctx.Err() != nil {
+			return nil
+		}
+		return err
 	}
 
 	measure := detect.Levenshtein{}
@@ -50,18 +60,25 @@ func main() {
 
 	fmt.Println("Worker ready. Listening for comparison jobs...")
 
-	// Graceful shutdown handling
-	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
-
 	for {
 		select {
-		case <-sig:
+		case <-ctx.Done():
 			fmt.Println("Shutting down worker...")
-			return
+			return nil
 		default:
 			msgs, err := sub.Fetch(1, nats.MaxWait(1*time.Second))
 			if err != nil {
+				if nc.IsClosed() {
+					// Every later Fetch would fail at once, so stop instead of spinning.
+					return fmt.Errorf("nats connection closed: %w", err)
+				}
+				if !errors.Is(err, nats.ErrTimeout) {
+					fmt.Printf("Fetch failed: %v\n", err)
+					select {
+					case <-ctx.Done():
+					case <-time.After(retryWait):
+					}
+				}
 				continue
 			}
 
@@ -93,6 +110,35 @@ func main() {
 				// Acknowledge the message
 				msg.Ack()
 			}
+		}
+	}
+}
+
+// retryWait is how long the worker waits before retrying a NATS call that failed.
+const retryWait = time.Second
+
+// subscribeJobs creates the pull subscriber for comparison jobs, retrying until
+// NATS answers, ctx is cancelled or the connection is closed.
+func subscribeJobs(ctx context.Context, js nats.JetStreamContext) (*nats.Subscription, error) {
+	for {
+		// The worker can start before the master has created the stream.
+		if err := detect.EnsureStream(js); err != nil {
+			fmt.Printf("Stream info: %v\n", err)
+		}
+
+		sub, err := js.PullSubscribe(detect.JobSubject, "faro-worker")
+		if err == nil {
+			return sub, nil
+		}
+		if errors.Is(err, nats.ErrConnectionClosed) {
+			return nil, err
+		}
+		fmt.Printf("Waiting for NATS: %v\n", err)
+
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(retryWait):
 		}
 	}
 }
