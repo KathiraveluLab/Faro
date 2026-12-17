@@ -1,6 +1,16 @@
 package storage
 
-import "faro/internal/pkg/types"
+import (
+	"errors"
+	"faro/internal/pkg/types"
+)
+
+var (
+	// ErrRecordNotFound is returned when a requested record ID does not exist.
+	ErrRecordNotFound = errors.New("record not found")
+	// ErrEmptyRecordID is returned when a record or duplicate pair has an empty ID.
+	ErrEmptyRecordID = errors.New("record id must not be empty")
+)
 
 // Store defines the interface for hybrid storage (In-memory + KV).
 type Store interface {
