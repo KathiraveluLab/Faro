@@ -144,3 +144,39 @@ func TestRunWaitsForNATSAtStartup(t *testing.T) {
 	startNATS(t, port, t.TempDir())
 	expectDuplicate(t, natsURL(port), "REC001", "REC002")
 }
+
+func TestRunReturnsWhenConnectionCloses(t *testing.T) {
+	s := startNATS(t, -1, t.TempDir())
+	// No reconnects, so stopping the server closes the connection for good.
+	errc := startWorker(t, s.ClientURL(), nats.MaxReconnects(0))
+	expectDuplicate(t, s.ClientURL(), "REC001", "REC002")
+
+	s.Shutdown()
+
+	select {
+	case err := <-errc:
+		if err == nil {
+			t.Fatal("run returned nil after the connection closed, want an error")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("run kept looping after the connection closed")
+	}
+}
+
+func TestRunResumesAfterNATSRestart(t *testing.T) {
+	port, storeDir := freePort(t), t.TempDir()
+	s := startNATS(t, port, storeDir)
+	errc := startWorker(t, natsURL(port), nats.ReconnectWait(100*time.Millisecond))
+	expectDuplicate(t, natsURL(port), "REC001", "REC002")
+
+	s.Shutdown()
+	time.Sleep(time.Second)
+	startNATS(t, port, storeDir)
+
+	expectDuplicate(t, natsURL(port), "REC003", "REC004")
+	select {
+	case err := <-errc:
+		t.Fatalf("run returned during the outage: %v", err)
+	default:
+	}
+}

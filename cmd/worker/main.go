@@ -68,6 +68,17 @@ func run(ctx context.Context, natsURL string, opts ...nats.Option) error {
 		default:
 			msgs, err := sub.Fetch(1, nats.MaxWait(1*time.Second))
 			if err != nil {
+				if nc.IsClosed() {
+					// Every later Fetch would fail at once, so stop instead of spinning.
+					return fmt.Errorf("nats connection closed: %w", err)
+				}
+				if !errors.Is(err, nats.ErrTimeout) {
+					fmt.Printf("Fetch failed: %v\n", err)
+					select {
+					case <-ctx.Done():
+					case <-time.After(retryWait):
+					}
+				}
 				continue
 			}
 
