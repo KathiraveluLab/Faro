@@ -21,6 +21,9 @@ func NewMemoryStore() *MemoryStore {
 }
 
 func (m *MemoryStore) PutRecord(record types.Record) error {
+	if record.ID == "" {
+		return ErrEmptyRecordID
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.records[record.ID] = record
@@ -28,16 +31,22 @@ func (m *MemoryStore) PutRecord(record types.Record) error {
 }
 
 func (m *MemoryStore) GetRecord(id string) (types.Record, error) {
+	if id == "" {
+		return types.Record{}, ErrEmptyRecordID
+	}
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	record, ok := m.records[id]
 	if !ok {
-		return types.Record{}, fmt.Errorf("record %s not found", id)
+		return types.Record{}, fmt.Errorf("%w: %s", ErrRecordNotFound, id)
 	}
 	return record, nil
 }
 
 func (m *MemoryStore) PutDuplicate(result types.SimilarityResult) error {
+	if result.RecordA == "" || result.RecordB == "" {
+		return ErrEmptyRecordID
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.duplicates[duplicateKey(result.RecordA, result.RecordB)] = result

@@ -2,6 +2,7 @@ package storage
 
 import (
 	"encoding/json"
+	"errors"
 	"faro/internal/pkg/types"
 	"fmt"
 	"github.com/dgraph-io/badger/v4"
@@ -23,6 +24,9 @@ func NewBadgerStore(path string) (*BadgerStore, error) {
 }
 
 func (s *BadgerStore) PutRecord(record types.Record) error {
+	if record.ID == "" {
+		return ErrEmptyRecordID
+	}
 	data, err := json.Marshal(record)
 	if err != nil {
 		return err
@@ -34,6 +38,9 @@ func (s *BadgerStore) PutRecord(record types.Record) error {
 }
 
 func (s *BadgerStore) GetRecord(id string) (types.Record, error) {
+	if id == "" {
+		return types.Record{}, ErrEmptyRecordID
+	}
 	var record types.Record
 	err := s.db.View(func(txn *badger.Txn) error {
 		item, err := txn.Get([]byte("rec:" + id))
@@ -45,12 +52,18 @@ func (s *BadgerStore) GetRecord(id string) (types.Record, error) {
 		})
 	})
 	if err != nil {
+		if errors.Is(err, badger.ErrKeyNotFound) {
+			return types.Record{}, fmt.Errorf("%w: %s", ErrRecordNotFound, id)
+		}
 		return types.Record{}, err
 	}
 	return record, nil
 }
 
 func (s *BadgerStore) PutDuplicate(result types.SimilarityResult) error {
+	if result.RecordA == "" || result.RecordB == "" {
+		return ErrEmptyRecordID
+	}
 	data, err := json.Marshal(result)
 	if err != nil {
 		return err

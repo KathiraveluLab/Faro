@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"errors"
 	"faro/internal/pkg/types"
 	"testing"
 )
@@ -127,6 +128,89 @@ func TestPutDuplicateCanonicalKey(t *testing.T) {
 			}
 			if len(dups) != 2 {
 				t.Fatalf("expected 2 distinct duplicate entries, got %d: %+v", len(dups), dups)
+			}
+		})
+	}
+}
+
+func TestStoreRecordNotFound(t *testing.T) {
+	stores := []struct {
+		name string
+		new  func(t *testing.T) Store
+	}{
+		{
+			name: "MemoryStore",
+			new: func(t *testing.T) Store {
+				s := NewMemoryStore()
+				t.Cleanup(func() { _ = s.Close() })
+				return s
+			},
+		},
+		{
+			name: "BadgerStore",
+			new: func(t *testing.T) Store {
+				s, err := NewBadgerStore(t.TempDir())
+				if err != nil {
+					t.Fatalf("NewBadgerStore: %v", err)
+				}
+				t.Cleanup(func() { _ = s.Close() })
+				return s
+			},
+		},
+	}
+
+	for _, tc := range stores {
+		t.Run(tc.name, func(t *testing.T) {
+			store := tc.new(t)
+			_, err := store.GetRecord("MISSING")
+			if !errors.Is(err, ErrRecordNotFound) {
+				t.Fatalf("GetRecord(MISSING) error = %v, want errors.Is(ErrRecordNotFound)", err)
+			}
+		})
+	}
+}
+
+func TestStoreValidation(t *testing.T) {
+	stores := []struct {
+		name string
+		new  func(t *testing.T) Store
+	}{
+		{
+			name: "MemoryStore",
+			new: func(t *testing.T) Store {
+				s := NewMemoryStore()
+				t.Cleanup(func() { _ = s.Close() })
+				return s
+			},
+		},
+		{
+			name: "BadgerStore",
+			new: func(t *testing.T) Store {
+				s, err := NewBadgerStore(t.TempDir())
+				if err != nil {
+					t.Fatalf("NewBadgerStore: %v", err)
+				}
+				t.Cleanup(func() { _ = s.Close() })
+				return s
+			},
+		},
+	}
+
+	for _, tc := range stores {
+		t.Run(tc.name, func(t *testing.T) {
+			store := tc.new(t)
+
+			if err := store.PutRecord(types.Record{}); !errors.Is(err, ErrEmptyRecordID) {
+				t.Errorf("PutRecord(empty ID) error = %v, want ErrEmptyRecordID", err)
+			}
+			if _, err := store.GetRecord(""); !errors.Is(err, ErrEmptyRecordID) {
+				t.Errorf("GetRecord(empty ID) error = %v, want ErrEmptyRecordID", err)
+			}
+			if err := store.PutDuplicate(types.SimilarityResult{RecordA: "", RecordB: "B"}); !errors.Is(err, ErrEmptyRecordID) {
+				t.Errorf("PutDuplicate(empty RecordA) error = %v, want ErrEmptyRecordID", err)
+			}
+			if err := store.PutDuplicate(types.SimilarityResult{RecordA: "A", RecordB: ""}); !errors.Is(err, ErrEmptyRecordID) {
+				t.Errorf("PutDuplicate(empty RecordB) error = %v, want ErrEmptyRecordID", err)
 			}
 		})
 	}
