@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"testing"
 	"time"
@@ -39,13 +40,16 @@ func startNATS(t *testing.T, port int, storeDir string) *server.Server {
 	return s
 }
 
-// startWorker calls run in the background. The returned channel gets run's error.
-// The worker is stopped when the test ends.
+// startWorker calls run in the background. The returned channel gets run's error
+// and is then closed. The worker is stopped when the test ends.
 func startWorker(t *testing.T, url string, opts ...nats.Option) <-chan error {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	errc := make(chan error, 1)
-	go func() { errc <- run(ctx, url, opts...) }()
+	go func() {
+		errc <- run(ctx, url, opts...)
+		close(errc)
+	}()
 	t.Cleanup(func() {
 		cancel()
 		select {
@@ -119,4 +123,24 @@ func TestRunStopsOnCancel(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("run did not return after cancel")
 	}
+}
+
+// natsURL is the client URL for a server on port.
+func natsURL(port int) string {
+	return fmt.Sprintf("nats://127.0.0.1:%d", port)
+}
+
+func TestRunWaitsForNATSAtStartup(t *testing.T) {
+	port := freePort(t)
+	errc := startWorker(t, natsURL(port))
+
+	// Nothing is listening yet: the worker must keep waiting, not exit.
+	select {
+	case err := <-errc:
+		t.Fatalf("run returned before NATS started: %v", err)
+	case <-time.After(time.Second):
+	}
+
+	startNATS(t, port, t.TempDir())
+	expectDuplicate(t, natsURL(port), "REC001", "REC002")
 }
