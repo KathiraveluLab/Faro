@@ -1,0 +1,122 @@
+package main
+
+import (
+	"context"
+	"net"
+	"testing"
+	"time"
+
+	"faro/internal/pkg/detect"
+	"faro/internal/pkg/types"
+
+	"github.com/nats-io/nats-server/v2/server"
+	"github.com/nats-io/nats.go"
+)
+
+// freePort returns a TCP port that nothing is listening on.
+func freePort(t *testing.T) int {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	return l.Addr().(*net.TCPAddr).Port
+}
+
+// startNATS runs a JetStream server on port that keeps its data in storeDir.
+func startNATS(t *testing.T, port int, storeDir string) *server.Server {
+	t.Helper()
+	s, err := server.NewServer(&server.Options{Host: "127.0.0.1", Port: port, JetStream: true, StoreDir: storeDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	go s.Start()
+	if !s.ReadyForConnections(5 * time.Second) {
+		t.Fatal("nats server did not start")
+	}
+	t.Cleanup(s.Shutdown)
+	return s
+}
+
+// startWorker calls run in the background. The returned channel gets run's error.
+// The worker is stopped when the test ends.
+func startWorker(t *testing.T, url string, opts ...nats.Option) <-chan error {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	errc := make(chan error, 1)
+	go func() { errc <- run(ctx, url, opts...) }()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-errc:
+		case <-time.After(15 * time.Second):
+			t.Error("worker did not stop after cancel")
+		}
+	})
+	return errc
+}
+
+// expectDuplicate publishes a pair of matching records as jobs, the way the master does,
+// and waits for the worker to report them as a duplicate.
+func expectDuplicate(t *testing.T, url, idA, idB string) {
+	t.Helper()
+	o, err := detect.NewNatsOrchestrator(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer o.Close()
+
+	got := make(chan types.SimilarityResult, 10)
+	if err := o.SubscribeResults(func(res types.SimilarityResult) { got <- res }); err != nil {
+		t.Fatal(err)
+	}
+	records := []types.Record{
+		{ID: idA, Attributes: map[string]string{"name": "ASA 81mg"}},
+		{ID: idB, Attributes: map[string]string{"name": "Aspirin 81 mg"}},
+	}
+	if err := o.PublishJobs(records); err != nil {
+		t.Fatal(err)
+	}
+
+	select {
+	case res := <-got:
+		if res.RecordA != idA || res.RecordB != idB || !res.IsDuplicate {
+			t.Fatalf("got result %+v, want %s <-> %s as duplicate", res, idA, idB)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatalf("worker never reported %s <-> %s", idA, idB)
+	}
+}
+
+func TestRunProcessesJobs(t *testing.T) {
+	s := startNATS(t, -1, t.TempDir())
+	errc := startWorker(t, s.ClientURL())
+
+	expectDuplicate(t, s.ClientURL(), "REC001", "REC002")
+
+	select {
+	case err := <-errc:
+		t.Fatalf("run returned early: %v", err)
+	default:
+	}
+}
+
+func TestRunStopsOnCancel(t *testing.T) {
+	s := startNATS(t, -1, t.TempDir())
+	ctx, cancel := context.WithCancel(context.Background())
+	errc := make(chan error, 1)
+	go func() { errc <- run(ctx, s.ClientURL()) }()
+
+	expectDuplicate(t, s.ClientURL(), "REC001", "REC002")
+	cancel()
+
+	select {
+	case err := <-errc:
+		if err != nil {
+			t.Fatalf("run returned %v after cancel, want nil", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("run did not return after cancel")
+	}
+}
