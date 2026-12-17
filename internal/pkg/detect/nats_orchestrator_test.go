@@ -114,3 +114,19 @@ func TestPublishJobsStoresEveryPair(t *testing.T) {
 		t.Errorf("stream holds %d job messages, want 3", n)
 	}
 }
+
+func TestNatsOrchestratorNilAndDoubleClose(t *testing.T) {
+	var nilOrch *NatsOrchestrator
+	nilOrch.Close()
+
+	o, err := NewNatsOrchestrator(runJetStream(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := o.SubscribeResults(func(types.SimilarityResult) {}); err != nil {
+		t.Fatal(err)
+	}
+	o.Close()
+	o.Close()
+}
+
