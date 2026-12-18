@@ -27,6 +27,7 @@ const (
 	kindOtherPatient = "other patient"
 	kindOtherDose    = "other dose"
 	kindOtherDrug    = "other drug"
+	kindLookalike    = "look-alike drug"
 	kindUnlabelled   = "unlabelled"
 )
 
@@ -64,6 +65,17 @@ var (
 	abbreviations  = []drugPair{{"Aspirin", "ASA"}, {"Acetaminophen", "APAP"}, {"Hydrochlorothiazide", "HCTZ"}}
 	mappedBrands   = []drugPair{{"Metformin", "Glucophage"}, {"Lisinopril", "Prinivil"}, {"Atorvastatin", "Lipitor"}, {"Amoxicillin", "Amoxil"}, {"Ibuprofen", "Advil"}}
 	unmappedBrands = []drugPair{{"Simvastatin", "Zocor"}, {"Amlodipine", "Norvasc"}, {"Sertraline", "Zoloft"}, {"Furosemide", "Lasix"}, {"Levothyroxine", "Synthroid"}}
+
+	// Different drugs with similar names. Two pairs have no real strength in common, so one dose stands in for both.
+	lookalikes = []struct {
+		a, b  string
+		doses []string
+	}{
+		{"Hydroxyzine", "Hydralazine", []string{"10mg", "25mg", "50mg"}},
+		{"Clonidine", "Clonazepam", []string{"0.1mg"}},
+		{"Chlorpromazine", "Chlorpropamide", []string{"100mg"}},
+		{"Cyclosporine", "Cycloserine", []string{"250mg"}},
+	}
 )
 
 // labelledSet holds records and the truth about their pairs. Pairs in neither map are unrelated.
@@ -121,7 +133,7 @@ func (g *qualityGen) cases(n int, try func() bool) {
 	}
 }
 
-// generateLabelled builds 11 pairs of each type: 198 records.
+// generateLabelled builds 11 pairs of each type: 220 records.
 func generateLabelled(seed int64) labelledSet {
 	const n = 11
 	g := &qualityGen{
@@ -203,6 +215,15 @@ func generateLabelled(seed int64) labelledSet {
 			return false
 		}
 		g.add(neg, kindOtherDrug, p.String(), a+" "+dose, p.String(), b+" "+dose)
+		return true
+	})
+	g.cases(n, func() bool {
+		p, l := g.patient(), lookalikes[g.rng.Intn(len(lookalikes))]
+		dose := g.pick(l.doses)
+		if !g.claim(p, l.a, dose) || !g.claim(p, l.b, dose) {
+			return false
+		}
+		g.add(neg, kindLookalike, p.String(), l.a+" "+dose, p.String(), l.b+" "+dose)
 		return true
 	})
 	return g.set
@@ -303,6 +324,58 @@ func TestScorePairs(t *testing.T) {
 	} {
 		if math.Abs(got[0]-got[1]) > 1e-9 {
 			t.Errorf("%s = %v, want %v", name, got[0], got[1])
+		}
+	}
+}
+
+// Add a measure here to put it in the benchmark and the report.
+var qualityMeasures = []SimilarityMeasure{Levenshtein{}, NewMinHash(0, 0)}
+
+var (
+	positiveKinds = []string{kindUnit, kindAbbrev, kindTypo, kindBrandInMap, kindBrandNew, kindNameOrder}
+	negativeKinds = []string{kindOtherPatient, kindOtherDose, kindOtherDrug, kindLookalike}
+)
+
+func BenchmarkDetectionQuality(b *testing.B) {
+	set := generateLabelled(qualitySeed)
+	for _, m := range qualityMeasures {
+		b.Run(m.Name(), func(b *testing.B) {
+			var q quality
+			for i := 0; i < b.N; i++ {
+				q = measureQuality(m, set)
+			}
+			b.ReportMetric(q.precision(), "precision")
+			b.ReportMetric(q.recall(), "recall")
+			b.ReportMetric(q.f1(), "f1")
+		})
+	}
+}
+
+// TestDetectionQualityByCategory logs how each measure does per kind of pair.
+// It measures and never fails on low numbers, only on a broken labelled set.
+func TestDetectionQualityByCategory(t *testing.T) {
+	set := generateLabelled(qualitySeed)
+	counts := map[string]int{}
+	for _, kind := range set.positives {
+		counts[kind]++
+	}
+	for _, kind := range set.negatives {
+		counts[kind]++
+	}
+	for _, kind := range append(slices.Clone(positiveKinds), negativeKinds...) {
+		if counts[kind] == 0 {
+			t.Fatalf("labelled set has no %q pairs", kind)
+		}
+	}
+
+	for _, m := range qualityMeasures {
+		q := measureQuality(m, set)
+		t.Logf("%s: precision %.2f, recall %.2f, F1 %.2f (TP %d, FP %d, FN %d)", m.Name(), q.precision(), q.recall(), q.f1(), q.tp, q.fp, q.fn)
+		for _, kind := range positiveKinds {
+			t.Logf("  %-22s found %2d of %d", kind, q.found[kind], q.total[kind])
+		}
+		for _, kind := range append(slices.Clone(negativeKinds), kindUnlabelled) {
+			t.Logf("  %-22s flagged %d", kind, q.flagged[kind])
 		}
 	}
 }
