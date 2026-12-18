@@ -5,7 +5,24 @@ import (
 	"strings"
 )
 
-var unitRegex = regexp.MustCompile(`(\d+)\s*(milligram|gram|mcg|mg|ml|g|l)\b`)
+// unitRegex finds a number followed by a unit. Longer spellings come first so
+// that "milligrams" is not cut short at "milligram" or "mg".
+var unitRegex = regexp.MustCompile(`(\d+)\s*(micrograms?|milligrams?|millilit(?:er|re)s?|lit(?:er|re)s?|grams?|units?|mcg|\x{00B5}g|\x{03BC}g|ug|mg|ml|iu|g|l)\b`)
+
+// unitNames maps every spelling unitRegex accepts to the short form that
+// dosePattern reads. Without it, doses such as "500 milligrams" kept their
+// long spelling and the dose check never saw them. Both the micro sign
+// (U+00B5) and the Greek mu (U+03BC) are listed, since case folding turns
+// one into the other.
+var unitNames = map[string]string{
+	"microgram": "mcg", "micrograms": "mcg", "\u00b5g": "mcg", "\u03bcg": "mcg", "ug": "mcg", "mcg": "mcg",
+	"milligram": "mg", "milligrams": "mg", "mg": "mg",
+	"gram": "g", "grams": "g", "g": "g",
+	"milliliter": "ml", "milliliters": "ml", "millilitre": "ml", "millilitres": "ml", "ml": "ml",
+	"liter": "l", "liters": "l", "litre": "l", "litres": "l", "l": "l",
+	"unit": "units", "units": "units",
+	"iu": "iu",
+}
 
 // Only expand the demo's single-drug labels (brand followed by a dose).
 var demoBrands = map[string]string{
@@ -52,12 +69,10 @@ func (n *ClinicalNormalizer) Normalize(input string) string {
 	// 3. Lowercase for general similarity
 	res = strings.ToLower(res)
 
-	// 4. Unit normalization (e.g., "10 mg" -> "10mg")
+	// 4. Unit normalization (e.g., "10 mg" -> "10mg", "500 milligrams" -> "500mg")
 	res = unitRegex.ReplaceAllStringFunc(res, func(m string) string {
-		m = strings.ReplaceAll(m, " ", "")
-		m = strings.ReplaceAll(m, "milligram", "mg")
-		m = strings.ReplaceAll(m, "gram", "g")
-		return m
+		parts := unitRegex.FindStringSubmatch(m)
+		return parts[1] + unitNames[parts[2]]
 	})
 
 	brand, dose, _ := strings.Cut(res, " ")
