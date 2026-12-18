@@ -31,3 +31,6 @@ jobs:
 
       - name: Test
         run: go test -race ./...
+
+      - name: Measure detection quality
+        run: go test ./internal/pkg/quality -run '^$' -bench '^BenchmarkDetectionQuality$' -benchtime=1x

@@ -85,6 +85,20 @@ To test the Faro cluster locally using Docker Compose:
    docker-compose logs -f worker
    ```
 
+## Measure detection quality
+
+Run Levenshtein and MinHash through Faro's local orchestrator on a seeded synthetic dataset. The report includes precision, recall, F1, candidate pairs per second, and counts for each scenario.
+
+```bash
+go run ./cmd/faro-quality
+go run ./cmd/faro-quality -seed 12 -rounds 32 -format json
+go test ./internal/pkg/quality -run '^$' -bench '^BenchmarkDetectionQuality$' -benchmem
+```
+
+Each round generates labeled pairs covering typos, unit spacing, abbreviations, brand/generic names, equivalent units, and hard negatives involving patient, dose, or formulation differences. The `other-pairs` row counts all comparisons outside those explicitly labeled pairs. Throughput includes every candidate pair, including pairs rejected by patient or dose checks. The JSON report records the seed and settings used. Timing varies by machine.
+
+The generator reuses medication labels across synthetic patients. Records with a missing patient value can therefore produce false positives in `other-pairs` as well as in their labeled scenario. Use the same seed and settings when comparing revisions, since the mix of synthetic cases affects the scores.
+
 ## Architecture
 Faro is designed as a distributed middleware:
 - **Master Node**: Fetches data from sources and orchestrates comparison jobs.
