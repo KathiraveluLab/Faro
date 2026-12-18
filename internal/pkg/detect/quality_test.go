@@ -28,8 +28,10 @@ const (
 	kindOtherDose    = "other dose"
 	kindOtherDrug    = "other drug"
 	kindLookalike    = "look-alike drug"
-	kindUnlabelled   = "unlabelled"
 )
+
+// kindUnlabelled counts flagged pairs that are in neither truth map.
+const kindUnlabelled = "unlabelled"
 
 type patient struct{ first, last string }
 
@@ -157,13 +159,16 @@ func generateLabelled(seed int64) labelledSet {
 		kind  string
 		pairs []drugPair
 	}{{kindAbbrev, abbreviations}, {kindBrandInMap, mappedBrands}, {kindBrandNew, unmappedBrands}} {
+		// Take the pairs in turn, so every one of them is in the set.
+		next := 0
 		g.cases(n, func() bool {
-			p, d := g.patient(), c.pairs[g.rng.Intn(len(c.pairs))]
+			p, d := g.patient(), c.pairs[next%len(c.pairs)]
 			dose := g.pick(qualityDoses[d.generic])
 			if !g.claim(p, d.generic, dose) {
 				return false
 			}
 			g.add(pos, c.kind, p.String(), d.generic+" "+dose, p.String(), d.other+" "+dose)
+			next++
 			return true
 		})
 	}
@@ -217,13 +222,15 @@ func generateLabelled(seed int64) labelledSet {
 		g.add(neg, kindOtherDrug, p.String(), a+" "+dose, p.String(), b+" "+dose)
 		return true
 	})
+	next := 0
 	g.cases(n, func() bool {
-		p, l := g.patient(), lookalikes[g.rng.Intn(len(lookalikes))]
+		p, l := g.patient(), lookalikes[next%len(lookalikes)]
 		dose := g.pick(l.doses)
 		if !g.claim(p, l.a, dose) || !g.claim(p, l.b, dose) {
 			return false
 		}
 		g.add(neg, kindLookalike, p.String(), l.a+" "+dose, p.String(), l.b+" "+dose)
+		next++
 		return true
 	})
 	return g.set
@@ -338,6 +345,7 @@ var (
 
 func BenchmarkDetectionQuality(b *testing.B) {
 	set := generateLabelled(qualitySeed)
+	pairs := len(set.records) * (len(set.records) - 1) / 2
 	for _, m := range qualityMeasures {
 		b.Run(m.Name(), func(b *testing.B) {
 			var q quality
@@ -347,6 +355,7 @@ func BenchmarkDetectionQuality(b *testing.B) {
 			b.ReportMetric(q.precision(), "precision")
 			b.ReportMetric(q.recall(), "recall")
 			b.ReportMetric(q.f1(), "f1")
+			b.ReportMetric(float64(pairs*b.N)/b.Elapsed().Seconds(), "pairs/s")
 		})
 	}
 }
