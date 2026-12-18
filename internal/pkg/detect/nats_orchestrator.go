@@ -36,8 +36,10 @@ func NewNatsOrchestrator(url string) (*NatsOrchestrator, error) {
 	}
 
 	if err := EnsureStream(js); err != nil {
-		// Stream might already exist
-		fmt.Printf("Stream info: %v\n", err)
+		if _, infoErr := js.StreamInfo(StreamName); infoErr != nil {
+			nc.Close()
+			return nil, fmt.Errorf("ensure stream %s: %w", StreamName, err)
+		}
 	}
 
 	return &NatsOrchestrator{nc: nc, js: js}, nil
