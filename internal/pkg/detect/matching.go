@@ -57,6 +57,9 @@ func Prepare(r types.Record, norm Normalizer) PreparedRecord {
 }
 
 func (a PreparedRecord) Score(b PreparedRecord, measure SimilarityMeasure) float64 {
+	if a.name == "" || b.name == "" {
+		return 0
+	}
 	if a.patient != "" && b.patient != "" && a.patient != b.patient {
 		return 0
 	}
