@@ -99,3 +99,16 @@ func TestMedicationPairs(t *testing.T) {
 		}
 	}
 }
+
+func TestRunWithNonPositiveWorkers(t *testing.T) {
+	records := []types.Record{
+		{ID: "a", Attributes: map[string]string{"name": "ASA 81mg"}},
+		{ID: "b", Attributes: map[string]string{"name": "Aspirin 81 mg"}},
+	}
+	for _, workers := range []int{0, -1} {
+		o := NewOrchestrator(Levenshtein{}, NewClinicalNormalizer(), workers)
+		if got := o.Run(records); len(got) != 1 {
+			t.Errorf("workers=%d: got %d matches, want 1", workers, len(got))
+		}
+	}
+}
