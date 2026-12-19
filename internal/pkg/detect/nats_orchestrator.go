@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"faro/internal/pkg/types"
 	"fmt"
+	"sync"
+
 	"github.com/nats-io/nats.go"
 )
 
@@ -15,8 +17,10 @@ const (
 
 // NatsOrchestrator manages distributed jobs using NATS JetStream.
 type NatsOrchestrator struct {
-	nc *nats.Conn
-	js nats.JetStreamContext
+	nc   *nats.Conn
+	js   nats.JetStreamContext
+	mu   sync.Mutex
+	subs []*nats.Subscription
 }
 
 func NewNatsOrchestrator(url string) (*NatsOrchestrator, error) {
@@ -27,12 +31,15 @@ func NewNatsOrchestrator(url string) (*NatsOrchestrator, error) {
 
 	js, err := nc.JetStream()
 	if err != nil {
+		nc.Close()
 		return nil, err
 	}
 
 	if err := EnsureStream(js); err != nil {
-		// Stream might already exist
-		fmt.Printf("Stream info: %v\n", err)
+		if _, infoErr := js.StreamInfo(StreamName); infoErr != nil {
+			nc.Close()
+			return nil, fmt.Errorf("ensure stream %s: %w", StreamName, err)
+		}
 	}
 
 	return &NatsOrchestrator{nc: nc, js: js}, nil
@@ -52,8 +59,11 @@ func (o *NatsOrchestrator) PublishJobs(records []types.Record) error {
 	for i := 0; i < len(records); i++ {
 		for j := i + 1; j < len(records); j++ {
 			job := Job{RecordA: records[i], RecordB: records[j]}
-			data, _ := json.Marshal(job)
-			_, err := o.js.Publish(JobSubject, data)
+			data, err := json.Marshal(job)
+			if err != nil {
+				return err
+			}
+			_, err = o.js.Publish(JobSubject, data)
 			if err != nil {
 				return err
 			}
@@ -64,7 +74,7 @@ func (o *NatsOrchestrator) PublishJobs(records []types.Record) error {
 
 // SubscribeResults calls handle for each result workers publish from now on, until Close.
 func (o *NatsOrchestrator) SubscribeResults(handle func(types.SimilarityResult)) error {
-	_, err := o.js.Subscribe(ResultSubject, func(msg *nats.Msg) {
+	sub, err := o.js.Subscribe(ResultSubject, func(msg *nats.Msg) {
 		var res types.SimilarityResult
 		if err := json.Unmarshal(msg.Data, &res); err != nil {
 			fmt.Printf("Skipping bad result message: %v\n", err)
@@ -74,9 +84,29 @@ func (o *NatsOrchestrator) SubscribeResults(handle func(types.SimilarityResult))
 		handle(res)
 		msg.Ack()
 	}, nats.DeliverNew(), nats.ManualAck())
-	return err
+	if err != nil {
+		return err
+	}
+
+	o.mu.Lock()
+	o.subs = append(o.subs, sub)
+	o.mu.Unlock()
+	return nil
 }
 
 func (o *NatsOrchestrator) Close() {
-	o.nc.Close()
+	if o == nil {
+		return
+	}
+	o.mu.Lock()
+	subs := o.subs
+	o.subs = nil
+	o.mu.Unlock()
+
+	for _, sub := range subs {
+		_ = sub.Unsubscribe()
+	}
+	if o.nc != nil {
+		o.nc.Close()
+	}
 }
