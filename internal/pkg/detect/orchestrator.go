@@ -39,7 +39,7 @@ func (o *Orchestrator) Run(records []types.Record) []types.SimilarityResult {
 	var wg sync.WaitGroup
 
 	// Start workers
-	for w := 1; w <= o.NumWorkers; w++ {
+	for range max(1, o.NumWorkers) {
 		wg.Add(1)
 		go o.worker(records, prepared, jobs, results, &wg)
 	}
