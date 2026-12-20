@@ -28,6 +28,9 @@ func TestTciaSourceEscapesPatientID(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var gotPath, gotPatientID, gotFormat, gotCollection, gotAPIKey string
 			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/v1/getSeries" {
+					return
+				}
 				gotPath = r.URL.Path
 				q := r.URL.Query()
 				gotPatientID = q.Get("PatientID")
