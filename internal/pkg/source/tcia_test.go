@@ -2,6 +2,7 @@ package source
 
 import (
 	"errors"
+	"faro/internal/pkg/detect"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -100,5 +101,38 @@ func TestTciaSourceNonOKStatus(t *testing.T) {
 	_, err := NewTciaSource(ts.URL, "").FetchMetadata("PAT001")
 	if err == nil {
 		t.Fatal("expected error for non-200 response, got nil")
+	}
+}
+
+func TestTciaSourceStudiesMatchInCompareStudies(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/getPatientStudy":
+			w.Write([]byte(`[{"StudyInstanceUID":"1.2.3","StudyDate":"2026-01-01","StudyDescription":"CT Chest"}]`))
+		case "/getSeries":
+			w.Write([]byte(`[{"SeriesInstanceUID":"1.2.3.1","StudyInstanceUID":"1.2.3","Modality":"CT","SeriesDescription":"Axial","ImageCount":120},
+				{"SeriesInstanceUID":"1.2.3.2","StudyInstanceUID":"1.2.3","Modality":"SEG","ImageCount":1}]`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer ts.Close()
+
+	src := NewTciaSource(ts.URL, "")
+	first, err := src.FetchMetadata("PAT001")
+	if err != nil {
+		t.Fatalf("first fetch failed: %v", err)
+	}
+	second, err := src.FetchMetadata("PAT001")
+	if err != nil {
+		t.Fatalf("second fetch failed: %v", err)
+	}
+
+	results := detect.MetadataDetector{}.CompareStudies(first, second)
+	if len(results) != 1 {
+		t.Fatalf("got %d results, want 1", len(results))
+	}
+	if !results[0].IsDuplicate || results[0].Score != 1 {
+		t.Errorf("same patient fetched twice: duplicate = %v, score = %v, want true, 1", results[0].IsDuplicate, results[0].Score)
 	}
 }
