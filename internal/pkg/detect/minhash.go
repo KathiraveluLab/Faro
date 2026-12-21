@@ -52,25 +52,33 @@ func (m *MinHash) Compare(a, b string) float64 {
 	if a == "" || b == "" {
 		return 0.0
 	}
-	sa, sb := m.Signature(a), m.Signature(b)
-	if len(sa) == 0 {
-		return 0.0 // zero-value MinHash; avoids dividing 0 by 0
+	return SignatureSimilarity(m.Signature(a), m.Signature(b))
+}
+
+// SignatureSimilarity returns the fraction of positions where two MinHash
+// signatures agree, which estimates the Jaccard similarity of the original
+// texts. Use it to compare signatures that were computed once and stored.
+// It returns 0 for empty signatures or signatures of different lengths.
+func SignatureSimilarity(a, b []uint64) float64 {
+	if len(a) == 0 || len(a) != len(b) {
+		return 0.0
 	}
 	same := 0
-	for i := range sa {
-		if sa[i] == sb[i] {
+	for i := range a {
+		if a[i] == b[i] {
 			same++
 		}
 	}
-	return float64(same) / float64(len(sa))
+	return float64(same) / float64(len(a))
 }
 
 // Signature returns the MinHash signature of s: for each hash function, the
 // smallest hash value seen over all shingles of s. It returns nil for an empty
 // string, so callers (such as an LSH index) must skip empty text instead of
-// treating all empty records as identical.
+// treating all empty records as identical. It also returns nil for a
+// zero-value MinHash, which has no hash functions.
 func (m *MinHash) Signature(s string) []uint64 {
-	if s == "" {
+	if s == "" || len(m.seeds) == 0 || m.shingleSize <= 0 {
 		return nil
 	}
 	sig := make([]uint64, len(m.seeds))
