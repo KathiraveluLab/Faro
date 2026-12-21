@@ -36,9 +36,13 @@ func NewNatsOrchestrator(url string) (*NatsOrchestrator, error) {
 	}
 
 	if err := EnsureStream(js); err != nil {
-		if _, infoErr := js.StreamInfo(StreamName); infoErr != nil {
-			nc.Close()
-			return nil, fmt.Errorf("ensure stream %s: %w", StreamName, err)
+		// An existing stream may use a wildcard that covers both subjects.
+		for _, subject := range []string{JobSubject, ResultSubject} {
+			name, lookupErr := js.StreamNameBySubject(subject)
+			if lookupErr != nil || name != StreamName {
+				nc.Close()
+				return nil, fmt.Errorf("ensure stream %s for %s: %w", StreamName, subject, err)
+			}
 		}
 	}
 
