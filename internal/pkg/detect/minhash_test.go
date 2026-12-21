@@ -89,3 +89,38 @@ func TestMinHashSignatureOfEmptyStringIsNil(t *testing.T) {
 		t.Errorf("Signature(\"\") = %v, want nil", sig)
 	}
 }
+
+func TestMinHashZeroValueSignatureIsNil(t *testing.T) {
+	var m MinHash
+	if sig := m.Signature("abc"); sig != nil {
+		t.Errorf("zero-value Signature = %v, want nil", sig)
+	}
+}
+
+func TestSignatureSimilarity(t *testing.T) {
+	tests := []struct {
+		name string
+		a, b []uint64
+		want float64
+	}{
+		{"all equal", []uint64{1, 2, 3, 4}, []uint64{1, 2, 3, 4}, 1.0},
+		{"half equal", []uint64{1, 2, 3, 4}, []uint64{1, 2, 9, 9}, 0.5},
+		{"none equal", []uint64{1, 2}, []uint64{3, 4}, 0.0},
+		{"different lengths", []uint64{1, 2}, []uint64{1}, 0.0},
+		{"empty", nil, nil, 0.0},
+	}
+	for _, tt := range tests {
+		if got := SignatureSimilarity(tt.a, tt.b); math.Abs(got-tt.want) > 0.001 {
+			t.Errorf("%s: got %v, want %v", tt.name, got, tt.want)
+		}
+	}
+}
+
+func TestMinHashCompareMatchesSignatureSimilarity(t *testing.T) {
+	m := NewMinHash(128, 3)
+	a, b := "acetaminophen 500mg", "acetaminophen 650mg"
+	want := SignatureSimilarity(m.Signature(a), m.Signature(b))
+	if got := m.Compare(a, b); got != want {
+		t.Errorf("Compare = %v, SignatureSimilarity = %v", got, want)
+	}
+}
