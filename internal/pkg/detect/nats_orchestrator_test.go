@@ -188,7 +188,6 @@ func TestNewNatsOrchestratorJetStreamChecks(t *testing.T) {
 	second.Close()
 }
 
-
 func TestNewNatsOrchestratorExistingSubjects(t *testing.T) {
 	for _, tc := range []struct {
 		subject string
