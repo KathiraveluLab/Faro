@@ -39,16 +39,17 @@ func (s *SqlSource) FetchRecords() ([]types.Record, error) {
 
 	var records []types.Record
 	for rows.Next() {
-		var id, src, patient, text string
+		var id string
+		var src, patient, text sql.NullString
 		if err := rows.Scan(&id, &src, &patient, &text); err != nil {
 			return nil, err
 		}
 		records = append(records, types.Record{
 			ID:     id,
-			Source: src,
+			Source: src.String,
 			Attributes: map[string]string{
-				"name":    text,
-				"patient": patient,
+				"name":    text.String,
+				"patient": patient.String,
 			},
 		})
 	}
