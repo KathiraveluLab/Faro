@@ -23,13 +23,16 @@ type Hub struct {
 	clients   map[*websocket.Conn]bool
 	broadcast chan []byte
 	register  chan *websocket.Conn
+	done      chan struct{}
+	stopOnce  sync.Once
 	mu        sync.Mutex
 }
 
 func NewHub() *Hub {
 	return &Hub{
-		broadcast: make(chan []byte),
+		broadcast: make(chan []byte, 64),
 		register:  make(chan *websocket.Conn),
+		done:      make(chan struct{}),
 		clients:   make(map[*websocket.Conn]bool),
 	}
 }
@@ -37,6 +40,8 @@ func NewHub() *Hub {
 func (h *Hub) Run() {
 	for {
 		select {
+		case <-h.done:
+			return
 		case client := <-h.register:
 			h.mu.Lock()
 			h.clients[client] = true
@@ -55,6 +60,16 @@ func (h *Hub) Run() {
 	}
 }
 
+// Stop signals the Hub goroutine to exit. It is safe to call multiple times.
+func (h *Hub) Stop() {
+	if h == nil {
+		return
+	}
+	h.stopOnce.Do(func() {
+		close(h.done)
+	})
+}
+
 // Server handles HTTP and WebSocket traffic.
 type Server struct {
 	Store storage.Store
@@ -68,20 +83,26 @@ func NewServer(store storage.Store) *Server {
 	}
 }
 
+// Handler returns an HTTP handler with all dashboard and API routes registered
+// on a dedicated ServeMux.
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/ws", s.serveWs)
+	mux.HandleFunc("/api/stats", s.handleStats)
+	mux.HandleFunc("/api/duplicates", s.handleDuplicates)
+	mux.HandleFunc("/api/export", s.handleExport)
+	mux.HandleFunc("/api/resolve", s.handleResolve)
+
+	// Serve static files from the assets directory
+	mux.Handle("/", http.FileServer(http.Dir("internal/pkg/server/assets")))
+	return mux
+}
+
 func (s *Server) Start(addr string) error {
 	go s.Hub.Run()
 
-	http.HandleFunc("/ws", s.serveWs)
-	http.HandleFunc("/api/stats", s.handleStats)
-	http.HandleFunc("/api/duplicates", s.handleDuplicates)
-	http.HandleFunc("/api/export", s.handleExport)
-	http.HandleFunc("/api/resolve", s.handleResolve)
-
-	// Serve static files from the assets directory
-	http.Handle("/", http.FileServer(http.Dir("internal/pkg/server/assets")))
-
 	fmt.Printf("Faro Dashboard starting on %s\n", addr)
-	return http.ListenAndServe(addr, nil)
+	return http.ListenAndServe(addr, s.Handler())
 }
 
 func (s *Server) serveWs(w http.ResponseWriter, r *http.Request) {
@@ -224,6 +245,16 @@ func csvSafe(s string) string {
 
 // BroadcastDiscovery sends a new discovery event to all connected dashboards.
 func (s *Server) BroadcastDiscovery(res types.SimilarityResult) {
-	data, _ := json.Marshal(res)
-	s.Hub.broadcast <- data
+	if s == nil || s.Hub == nil {
+		return
+	}
+	data, err := json.Marshal(res)
+	if err != nil {
+		return
+	}
+	select {
+	case s.Hub.broadcast <- data:
+	case <-s.Hub.done:
+	default:
+	}
 }
