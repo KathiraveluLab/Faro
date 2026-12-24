@@ -114,3 +114,112 @@ func TestPublishJobsStoresEveryPair(t *testing.T) {
 		t.Errorf("stream holds %d job messages, want 3", n)
 	}
 }
+
+func TestNatsOrchestratorNilAndDoubleClose(t *testing.T) {
+	var nilOrch *NatsOrchestrator
+	nilOrch.Close()
+
+	url := runJetStream(t)
+	o, err := NewNatsOrchestrator(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := o.SubscribeResults(func(types.SimilarityResult) {}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Verify the ephemeral consumer exists before Close and is removed by Close.
+	obsConn, err := nats.Connect(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer obsConn.Close()
+	obsJS, err := obsConn.JetStream()
+	if err != nil {
+		t.Fatal(err)
+	}
+	countConsumers := func() int {
+		n := 0
+		for range obsJS.ConsumersInfo(StreamName) {
+			n++
+		}
+		return n
+	}
+	if got := countConsumers(); got != 1 {
+		t.Fatalf("consumers before Close = %d, want 1", got)
+	}
+
+	o.Close()
+	o.Close()
+
+	if got := countConsumers(); got != 0 {
+		t.Fatalf("consumers after Close = %d, want 0", got)
+	}
+}
+
+func TestNewNatsOrchestratorJetStreamChecks(t *testing.T) {
+	// Server with JetStream disabled should fail initialization.
+	s, err := server.NewServer(&server.Options{Host: "127.0.0.1", Port: -1, JetStream: false})
+	if err != nil {
+		t.Fatal(err)
+	}
+	go s.Start()
+	if !s.ReadyForConnections(5 * time.Second) {
+		t.Fatal("nats server did not start")
+	}
+	t.Cleanup(s.Shutdown)
+
+	if _, err := NewNatsOrchestrator(s.ClientURL()); err == nil {
+		t.Fatal("expected error when JetStream is disabled, got nil")
+	}
+
+	// Pre-existing FARO stream should still allow NewNatsOrchestrator to succeed.
+	jsURL := runJetStream(t)
+	first, err := NewNatsOrchestrator(jsURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Close()
+
+	second, err := NewNatsOrchestrator(jsURL)
+	if err != nil {
+		t.Fatalf("NewNatsOrchestrator with existing stream failed: %v", err)
+	}
+	second.Close()
+}
+
+func TestNewNatsOrchestratorExistingSubjects(t *testing.T) {
+	for _, tc := range []struct {
+		subject string
+		wantErr bool
+	}{
+		{JobSubject, true},
+		{ResultSubject, true},
+		{"faro.*", false},
+	} {
+		t.Run(tc.subject, func(t *testing.T) {
+			url := runJetStream(t)
+			nc, err := nats.Connect(url)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer nc.Close()
+			js, err := nc.JetStream()
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = js.AddStream(&nats.StreamConfig{Name: StreamName, Subjects: []string{tc.subject}})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			o, err := NewNatsOrchestrator(url)
+			if o != nil {
+				defer o.Close()
+			}
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("NewNatsOrchestrator error = %v, wantErr %v", err, tc.wantErr)
+			}
+		})
+	}
+}
