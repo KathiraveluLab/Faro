@@ -5,9 +5,10 @@ import (
 	"strings"
 )
 
-// unitRegex finds a number followed by a unit. Longer spellings come first so
-// that "milligrams" is not cut short at "milligram" or "mg".
-var unitRegex = regexp.MustCompile(`(\d+)\s*(micrograms?|milligrams?|millilit(?:er|re)s?|lit(?:er|re)s?|grams?|units?|mcg|\x{00B5}g|\x{03BC}g|ug|mg|ml|iu|g|l)\b`)
+// unitRegex finds a digit followed by a unit, with spaces or a hyphen between
+// them. Longer spellings come first so that "milligrams" is not cut short at
+// "milligram" or "mg", and "2 U/S" is ultrasound, not 2 units.
+var unitRegex = regexp.MustCompile(`(\d)[\s\p{Z}]*-?((?:micrograms?|milligrams?|millilit(?:er|re)s?|lit(?:er|re)s?|grams?|international units?|units?|unt|milliequivalents?|millimoles?|percent|mcgs?|\x{00B5}g|\x{03BC}g|ug|mgs?|mls?|meq|mmol|gms?|ius?|g|l|u/s|u)\b|i\.u\b\.?|%)`)
 
 // unitNames maps every spelling unitRegex accepts to the short form that
 // dosePattern reads. Without it, doses such as "500 milligrams" kept their
@@ -15,13 +16,16 @@ var unitRegex = regexp.MustCompile(`(\d+)\s*(micrograms?|milligrams?|millilit(?:
 // (U+00B5) and the Greek mu (U+03BC) are listed, since case folding turns
 // one into the other.
 var unitNames = map[string]string{
-	"microgram": "mcg", "micrograms": "mcg", "\u00b5g": "mcg", "\u03bcg": "mcg", "ug": "mcg", "mcg": "mcg",
-	"milligram": "mg", "milligrams": "mg", "mg": "mg",
-	"gram": "g", "grams": "g", "g": "g",
-	"milliliter": "ml", "milliliters": "ml", "millilitre": "ml", "millilitres": "ml", "ml": "ml",
+	"microgram": "mcg", "micrograms": "mcg", "\u00b5g": "mcg", "\u03bcg": "mcg", "ug": "mcg", "mcg": "mcg", "mcgs": "mcg",
+	"milligram": "mg", "milligrams": "mg", "mg": "mg", "mgs": "mg",
+	"gram": "g", "grams": "g", "g": "g", "gm": "g", "gms": "g",
+	"milliliter": "ml", "milliliters": "ml", "millilitre": "ml", "millilitres": "ml", "ml": "ml", "mls": "ml",
 	"liter": "l", "liters": "l", "litre": "l", "litres": "l", "l": "l",
-	"unit": "units", "units": "units",
-	"iu": "iu",
+	"unit": "units", "units": "units", "unt": "units", "u": "units", "u/s": "u/s",
+	"iu": "iu", "ius": "iu", "i.u": "iu", "i.u.": "iu", "international unit": "iu", "international units": "iu",
+	"milliequivalent": "meq", "milliequivalents": "meq", "meq": "meq",
+	"millimole": "mmol", "millimoles": "mmol", "mmol": "mmol",
+	"percent": "%", "%": "%",
 }
 
 // Only expand the demo's single-drug labels (brand followed by a dose).
@@ -76,7 +80,7 @@ func (n *ClinicalNormalizer) Normalize(input string) string {
 	})
 
 	brand, dose, _ := strings.Cut(res, " ")
-	if generic, ok := demoBrands[brand]; ok && dose != "" && dosePattern.FindString(dose) == dose {
+	if generic, ok := demoBrands[brand]; ok && dose != "" && dosePattern.FindString(dose) == dose && !strings.ContainsAny(dose, "/–-") {
 		return generic + " " + dose
 	}
 	return strings.TrimSpace(res)

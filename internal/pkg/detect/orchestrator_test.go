@@ -81,6 +81,8 @@ func TestMedicationPairs(t *testing.T) {
 		{"Atorvastatin 20mg", "Atorvastatin 40mg", "Alice", false},
 		{"Metformin 500mg", "Metformin 850 mg", "Alice", false},
 		{"Warfarin 1.5 mg", "Warfarin 2.5 mg", "Alice", false},
+		{"Warfarin .5 mg", "Warfarin 5 mg", "Alice", false},
+		{"Potassium chloride 10 mEq", "Potassium chloride 20 mEq", "Alice", false},
 		{"Metformin 500mg", "Glucophage 500 mg", " alice ", true},
 		{"Lisinopril 10mg", "Prinivil 10 mg", "Alice", true},
 		{"Atorvastatin 20mg", "Lipitor 20 mg", "Alice", true},

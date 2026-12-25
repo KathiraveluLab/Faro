@@ -1,33 +1,44 @@
 package detect
 
 import (
-	"math"
 	"regexp"
-	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"faro/internal/pkg/types"
 )
 
-// dosePattern finds a dose in normalized text: an amount, optionally with
-// thousands separators or a decimal part, followed by one of the short units
-// that ClinicalNormalizer writes.
-var dosePattern = regexp.MustCompile(`\b(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?(mcg|mg|g|ml|l|units|iu)\b`)
+// dosePattern finds a dose in normalized text: all the number characters in
+// front of one of the short units that ClinicalNormalizer writes. That includes
+// numbers that share a unit ("5/325mg", "5-10mg") and "10 000units". A hyphen
+// with spaces separates words, as in "er 24 - 500mg".
+var dosePattern = regexp.MustCompile(`(\.?\d+(?:[.,]\d+|[–-]\d+|[\s\p{Z}]*/[\s\p{Z}]*\d+|[\s\p{Z}]000)*)((?:mcg|mg|g|ml|l|units|iu|meq|mmol)\b|%)`)
 
-// doseUnits gives the quantity each unit measures and its size in the
-// smallest unit of that quantity (micrograms, millilitres). Units and IU are
-// kept apart because they are not the same measure for every drug.
+// plainNumber matches a number that can only be read one way, unlike "2,5".
+var plainNumber = regexp.MustCompile(`^(\d+|[1-9]\d{0,2}(,\d{3})+)?(\.\d+)?$`)
+
+// numberedName matches text whose next number belongs to a name, as in "b12",
+// "d3", "coq10" or "omega3".
+var numberedName = regexp.MustCompile(`\b([a-z]|coq|mk|omega)$`)
+
+// doseUnits gives the unit that amounts are compared in, and how many places the
+// decimal point moves to get there. Units and IU are kept apart because they are
+// not the same measure for every drug, and so are mEq and mmol.
 var doseUnits = map[string]struct {
-	quantity string
-	scale    float64
+	canonical string
+	shift     int
 }{
-	"mcg":   {"mass", 1},
-	"mg":    {"mass", 1e3},
-	"g":     {"mass", 1e6},
-	"ml":    {"volume", 1},
-	"l":     {"volume", 1e3},
-	"units": {"units", 1},
-	"iu":    {"iu", 1},
+	"mcg":   {"mg", -3},
+	"mg":    {"mg", 0},
+	"g":     {"mg", 3},
+	"ml":    {"ml", 0},
+	"l":     {"ml", 3},
+	"units": {"units", 0},
+	"iu":    {"iu", 0},
+	"meq":   {"meq", 0},
+	"mmol":  {"mmol", 0},
+	"%":     {"%", 0},
 }
 
 // dose is one dose found in a normalized name.
@@ -87,39 +98,50 @@ func (a PreparedRecord) Score(b PreparedRecord, measure SimilarityMeasure) float
 func findDoses(name string) []dose {
 	var doses []dose
 	for _, m := range dosePattern.FindAllStringSubmatchIndex(name, -1) {
-		whole := strings.ReplaceAll(name[m[2]:m[3]], ",", "")
-		fraction := ""
-		if m[4] >= 0 {
-			fraction = name[m[4]:m[5]]
+		amount, unit := name[m[2]:m[3]], name[m[4]:m[5]]
+		if i := strings.IndexAny(amount, ",/–-"); i > 0 && numberedName.MatchString(name[:m[2]]) {
+			amount = strings.TrimLeft(amount[i:], ",/–- ") // "b12-500mcg" is 500mcg
 		}
-		amount, err := strconv.ParseFloat(whole+fraction, 64)
-		if err != nil {
-			continue
+		if before, _ := utf8.DecodeLastRuneInString(name[:m[2]]); unicode.IsLetter(before) {
+			amount = strings.TrimPrefix(amount, ".") // the dot in "tab.500mg" ends a word
 		}
+		start := m[3] - len(amount)
 		doses = append(doses, dose{
-			start:     m[0],
+			start:     start,
 			end:       m[1],
-			text:      name[m[0]:m[1]],
-			canonical: canonicalDose(amount, name[m[6]:m[7]]),
+			text:      name[start:m[1]],
+			canonical: canonicalDose(amount, unit),
 		})
 	}
 	return doses
 }
 
-// canonicalDose writes an amount in the unit used for its quantity, mass in
-// mg and volume in ml, so that equal amounts always give the same text.
-func canonicalDose(amount float64, unit string) string {
-	u := doseUnits[unit]
-	value, suffix := amount*u.scale, unit
-	switch u.quantity {
-	case "mass":
-		value, suffix = value/1e3, "mg"
-	case "volume":
-		suffix = "ml"
+// canonicalDose writes an amount in the unit used for its quantity, mass in mg
+// and volume in ml, so that equal amounts always give the same text. An amount
+// that is not clear stays as written, so it only equals the same text.
+func canonicalDose(amount, unit string) string {
+	amount = strings.Join(strings.Fields(amount), "")
+	numbers := strings.FieldsFunc(amount, func(r rune) bool { return strings.ContainsRune("/–-", r) })
+	for i, n := range numbers {
+		if !plainNumber.MatchString(n) {
+			return amount + unit
+		}
+		numbers[i] = movePoint(n, doseUnits[unit].shift)
 	}
-	// Round away floating point noise such as 0.1 * 1000 = 100.00000000000001.
-	value = math.Round(value*1e6) / 1e6
-	return strconv.FormatFloat(value, 'f', -1, 64) + suffix
+	return strings.Join(numbers, "-") + doseUnits[unit].canonical
+}
+
+// movePoint moves the decimal point of a plain number by up to three places and
+// drops the zeros that don't count. Unlike a float, it never rounds.
+func movePoint(number string, places int) string {
+	whole, fraction, _ := strings.Cut(strings.ReplaceAll(number, ",", ""), ".")
+	digits := "000" + whole + fraction + "000"
+	point := 3 + len(whole) + places
+	result := strings.Trim(digits[:point]+"."+digits[point:], "0")
+	if result[0] == '.' {
+		result = "0" + result
+	}
+	return strings.TrimSuffix(result, ".")
 }
 
 // canonicalize rewrites each dose in name in its canonical spelling.

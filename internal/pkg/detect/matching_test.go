@@ -1,6 +1,7 @@
 package detect
 
 import (
+	"strings"
 	"testing"
 
 	"faro/internal/pkg/types"
@@ -26,6 +27,46 @@ func TestFindDoses(t *testing.T) {
 		{"vitamin d 1000iu", []string{"1000iu"}},
 		{"aspirin 81mg clopidogrel 75mg", []string{"81mg", "75mg"}},
 		{"amoxicillin 250mg/5ml", []string{"250mg", "5ml"}},
+		{"warfarin .5mg", []string{"0.5mg"}},
+		{"warfarin 0.0mg", []string{"0mg"}},
+		{"warfarin 1,000.50mg", []string{"1000.5mg"}},
+		{"warfarin 9007199254740993mcg", []string{"9007199254740.993mg"}},
+		{"warfarin 0.0000001mcg", []string{"0.0000000001mg"}},
+		{"heparin 1,000,000units", []string{"1000000units"}},
+		{"heparin 10 000units", []string{"10000units"}},
+		{"heparin 1\u00a0000 000units", []string{"1000000units"}},
+		{"potassium 20meq/15ml", []string{"20meq", "15ml"}},
+		{"sodium 10mmol", []string{"10mmol"}},
+		{"dextrose 5% 1l", []string{"5%", "1000ml"}},
+		// Numbers that share a unit.
+		{"oxycodone 5/325mg", []string{"5-325mg"}},
+		{"oxycodone 5.0 / 325mg", []string{"5-325mg"}},
+		{"carbidopa 12.5-50-200mg", []string{"12.5-50-200mg"}},
+		{"morphine 0.5\u20131g", []string{"500-1000mg"}},
+		// Numbers that can be read in more than one way stay as written.
+		{"warfarin 2,5mg", []string{"2,5mg"}},
+		{"warfarin 2,5g", []string{"2,5g"}},
+		{"digoxin 0,125mg", []string{"0,125mg"}},
+		{"warfarin 1.2.5mg", []string{"1.2.5mg"}},
+		// The first number can belong to the name or a date.
+		{"vitamin b12 500mcg", []string{"0.5mg"}},
+		{"vitamin b12-500mcg", []string{"0.5mg"}},
+		{"vitamin b12\u2013500mcg", []string{"0.5mg"}},
+		{"coq10-100mg", []string{"100mg"}},
+		{"vitamin mk7-100mcg", []string{"0.1mg"}},
+		{"omega3/500mg", []string{"500mg"}},
+		{"heparin-1,000units", []string{"1000units"}},
+		{"heparin1,000units", []string{"1000units"}},
+		{"vitamin d-1,000iu", []string{"1000iu"}},
+		{"augmentin-875/125mg", []string{"875-125mg"}},
+		{"warfarin-.5mg", []string{"0.5mg"}},
+		{"warfarin-2,5mg", []string{"2,5mg"}},
+		{"vitamin d3,1000iu", []string{"1000iu"}},
+		{"metformin er 24 - 500mg", []string{"500mg"}},
+		{"warfarin 2024-12-25 500mg", []string{"500mg"}},
+		{"warfarin5mg", []string{"5mg"}},
+		{"tab.500mg", []string{"500mg"}},
+		{"aspirin,81mg", []string{"81mg"}},
 		{"metformin", nil},
 		{"asap 10", nil},
 	} {
@@ -72,6 +113,58 @@ func TestScoreDoseSpellings(t *testing.T) {
 		score := prepared(tc.a).Score(prepared(tc.b), Levenshtein{})
 		if (score > 0.8) != tc.match {
 			t.Errorf("%q vs %q: score %.3f, want match %t", tc.a, tc.b, score, tc.match)
+		}
+	}
+}
+
+func TestScoreSeparatesDifferentDoses(t *testing.T) {
+	for _, tc := range []struct {
+		a, b string
+		same bool
+	}{
+		{"Warfarin .5 mg", "Warfarin 5 mg", false},
+		{"Warfarin .5 mg", "Warfarin 0.5 mg", true},
+		{"Digoxin 0,125 mg", "Digoxin 125 mg", false},
+		{"Warfarin 2,5 mg", "Warfarin 5 mg", false},
+		{"Warfarin 2,5 mg", "warfarin 2,5mg", true},
+		{"Potassium chloride 10 mEq", "Potassium chloride 20 mEq", false},
+		{"Potassium chloride 10 mEq", "Potassium chloride 10 mmol", false},
+		{"Potassium chloride 10 mEq", "Potassium chloride 10 milliequivalents", true},
+		{"Hydrocortisone cream 1%", "Hydrocortisone cream 2.5%", false},
+		{"Insulin glargine 10 U", "Insulin glargine 100 U", false},
+		{"Insulin glargine 10 U", "Insulin glargine 10 units", true},
+		{"Vitamin D 1000 I.U.", "Vitamin D 5000 I.U.", false},
+		{"Vitamin D 1000 I.U.", "Vitamin D 1,000 IU", true},
+		{"Heparin 10000 UNT/ML", "Heparin 40000 UNT/ML", false},
+		{"Heparin 10 000 units", "Heparin 5 000 units", false},
+		{"Heparin 10 000 units", "Heparin 10,000 units", true},
+		{"Oxycodone/acetaminophen 5/325 mg", "Oxycodone/acetaminophen 10/325 mg", false},
+		{"Augmentin 875/125 mg", "Augmentin 875-125 mg", true},
+		{"Morphine 5-10 mg", "Morphine 10 mg", false},
+		{"Vitamin B12-500 mcg", "Vitamin B12 500 mcg", true},
+		{"Heparin-1,000 units", "Heparin 1000 units", true},
+		// Amounts used to be rounded to the same number.
+		{"Warfarin 9007199254740993 mg", "Warfarin 9007199254740992 mg", false},
+		{"Warfarin 0.0000004 mg", "Warfarin 0.0000001 mg", false},
+		{"Warfarin 1" + strings.Repeat("0", 400) + " mg", "Warfarin 2" + strings.Repeat("0", 400) + " mg", false},
+		// These differences are not in the dose.
+		{"Metoprolol 25mg 30 tablets", "Metoprolol 25mg 90 tablets", true},
+		{"Hydrochlorothiazide", "Hydrochlorothiazide 5mg", true},
+	} {
+		if score := prepared(tc.a).Score(prepared(tc.b), Levenshtein{}); (score > 0.8) != tc.same {
+			t.Errorf("%q vs %q: score %.3f, want match %t", tc.a, tc.b, score, tc.same)
+		}
+	}
+}
+
+func TestPrepareCanonicalName(t *testing.T) {
+	for in, want := range map[string]string{
+		"Vitamin B12\u2013500 mcg daily":   "vitamin b12\u20130.5mg daily",
+		"Heparin 10\u00a0000 units/ml":     "heparin 10000units/ml",
+		"Oxycodone .5 / 325.0 mg, 1 g Tab": "oxycodone 0.5-325mg, 1000mg tab",
+	} {
+		if got := prepared(in).canonicalName; got != want {
+			t.Errorf("canonical name of %q = %q, want %q", in, got, want)
 		}
 	}
 }
