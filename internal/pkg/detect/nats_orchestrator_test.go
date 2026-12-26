@@ -106,11 +106,7 @@ func TestPublishJobsStoresEveryPair(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	info, err := o.js.StreamInfo(StreamName, &nats.StreamInfoRequest{SubjectsFilter: JobSubject})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if n := info.State.Subjects[JobSubject]; n != 3 {
+	if n := countMessages(t, o.js, JobSubject); n != 3 {
 		t.Errorf("stream holds %d job messages, want 3", n)
 	}
 }
@@ -190,14 +186,18 @@ func TestNewNatsOrchestratorJetStreamChecks(t *testing.T) {
 
 func TestNewNatsOrchestratorExistingSubjects(t *testing.T) {
 	for _, tc := range []struct {
+		stream  string
 		subject string
 		wantErr bool
 	}{
-		{JobSubject, true},
-		{ResultSubject, true},
-		{"faro.*", false},
+		{StreamName, JobSubject, false},
+		{StreamName, ResultSubject, false},
+		{StreamName, "faro.*", false},
+		{JobStreamName, JobSubject, false},
+		{"OTHER", JobSubject, true},
+		{"OTHER", ResultSubject, true},
 	} {
-		t.Run(tc.subject, func(t *testing.T) {
+		t.Run(tc.stream+" "+tc.subject, func(t *testing.T) {
 			url := runJetStream(t)
 			nc, err := nats.Connect(url)
 			if err != nil {
@@ -208,7 +208,7 @@ func TestNewNatsOrchestratorExistingSubjects(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, err = js.AddStream(&nats.StreamConfig{Name: StreamName, Subjects: []string{tc.subject}})
+			_, err = js.AddStream(&nats.StreamConfig{Name: tc.stream, Subjects: []string{tc.subject}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -221,6 +221,67 @@ func TestNewNatsOrchestratorExistingSubjects(t *testing.T) {
 				t.Fatalf("NewNatsOrchestrator error = %v, wantErr %v", err, tc.wantErr)
 			}
 		})
+	}
+}
+
+// countMessages returns how many messages for subject are stored, across all streams.
+func countMessages(t *testing.T, js nats.JetStreamContext, subject string) uint64 {
+	t.Helper()
+	var n uint64
+	for name := range js.StreamNames() {
+		info, err := js.StreamInfo(name, &nats.StreamInfoRequest{SubjectsFilter: subject})
+		if err != nil {
+			t.Fatal(err)
+		}
+		n += info.State.Subjects[subject]
+	}
+	return n
+}
+
+func TestNewNatsOrchestratorUpgradesOldStream(t *testing.T) {
+	url := runJetStream(t)
+	nc, err := nats.Connect(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer nc.Close()
+	js, err := nc.JetStream()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Older versions kept jobs and results in one stream.
+	old := &nats.StreamConfig{Name: StreamName, Subjects: []string{JobSubject, ResultSubject}}
+	if _, err := js.AddStream(old); err != nil {
+		t.Fatal(err)
+	}
+	for _, subject := range []string{JobSubject, JobSubject, ResultSubject} {
+		if _, err := js.Publish(subject, []byte("{}")); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// The second start must leave the queued job alone.
+	for i := 0; i < 2; i++ {
+		o, err := NewNatsOrchestrator(url)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer o.Close()
+		if i == 0 {
+			if n := countMessages(t, js, JobSubject); n != 0 {
+				t.Errorf("%d old jobs left after the upgrade, want 0", n)
+			}
+			if err := o.PublishJobs([]types.Record{{ID: "A"}, {ID: "B"}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if n := countMessages(t, js, JobSubject); n != 1 {
+		t.Errorf("%d new jobs stored, want 1", n)
+	}
+	if n := countMessages(t, js, ResultSubject); n != 1 {
+		t.Errorf("%d results stored, want the old one kept", n)
 	}
 }
 

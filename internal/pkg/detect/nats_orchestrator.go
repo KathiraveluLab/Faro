@@ -2,6 +2,7 @@ package detect
 
 import (
 	"encoding/json"
+	"errors"
 	"faro/internal/pkg/types"
 	"fmt"
 	"sync"
@@ -11,6 +12,7 @@ import (
 
 const (
 	StreamName    = "FARO"
+	JobStreamName = "FARO_JOBS"
 	JobSubject    = "faro.jobs"
 	ResultSubject = "faro.results"
 )
@@ -37,12 +39,12 @@ func NewNatsOrchestrator(url string) (*NatsOrchestrator, error) {
 	}
 
 	if err := EnsureStream(js); err != nil {
-		// An existing stream may use a wildcard that covers both subjects.
-		for _, subject := range []string{JobSubject, ResultSubject} {
+		// An existing stream may have other settings, as long as it covers its subject.
+		for subject, stream := range map[string]string{JobSubject: JobStreamName, ResultSubject: StreamName} {
 			name, lookupErr := js.StreamNameBySubject(subject)
-			if lookupErr != nil || name != StreamName {
+			if lookupErr != nil || name != stream {
 				nc.Close()
-				return nil, fmt.Errorf("ensure stream %s for %s: %w", StreamName, subject, err)
+				return nil, fmt.Errorf("ensure stream %s for %s: %w", stream, subject, err)
 			}
 		}
 	}
@@ -50,12 +52,40 @@ func NewNatsOrchestrator(url string) (*NatsOrchestrator, error) {
 	return &NatsOrchestrator{nc: nc, js: js}, nil
 }
 
-// EnsureStream creates the FARO stream that the master and the worker share.
+// EnsureStream creates the two streams that the master and the worker share: FARO for
+// results, and a work queue for jobs, which deletes each job once a worker acks it.
 func EnsureStream(js nats.JetStreamContext) error {
 	_, err := js.AddStream(&nats.StreamConfig{
 		Name:     StreamName,
-		Subjects: []string{JobSubject, ResultSubject},
+		Subjects: []string{ResultSubject},
 	})
+	if errors.Is(err, nats.ErrStreamNameAlreadyInUse) {
+		err = removeJobsFromResults(js)
+	}
+	if err != nil {
+		return err
+	}
+
+	_, err = js.AddStream(&nats.StreamConfig{
+		Name:      JobStreamName,
+		Subjects:  []string{JobSubject},
+		Retention: nats.WorkQueuePolicy,
+	})
+	return err
+}
+
+// removeJobsFromResults updates a FARO stream from an older version, which held jobs as
+// well as results. Its old jobs are dropped: the master queues every pair when it starts.
+func removeJobsFromResults(js nats.JetStreamContext) error {
+	if err := js.PurgeStream(StreamName, &nats.StreamPurgeRequest{Subject: JobSubject}); err != nil {
+		return err
+	}
+	info, err := js.StreamInfo(StreamName)
+	if err != nil {
+		return err
+	}
+	info.Config.Subjects = []string{ResultSubject}
+	_, err = js.UpdateStream(&info.Config)
 	return err
 }
 

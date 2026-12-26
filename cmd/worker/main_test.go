@@ -136,6 +136,46 @@ func TestRunMarksMatchWithNoPatient(t *testing.T) {
 	}
 }
 
+func TestRunRemovesFinishedJobs(t *testing.T) {
+	s := startNATS(t, -1, t.TempDir())
+	startWorker(t, s.ClientURL())
+	expectDuplicate(t, s.ClientURL(), "REC001", "REC002")
+
+	nc, err := nats.Connect(s.ClientURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer nc.Close()
+	js, err := nc.JetStream()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The worker rejects a job it cannot read, and that one must not stay either.
+	if _, err := js.Publish(detect.JobSubject, []byte("not json")); err != nil {
+		t.Fatal(err)
+	}
+
+	stream, err := js.StreamNameBySubject(detect.JobSubject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		info, err := js.StreamInfo(stream, &nats.StreamInfoRequest{SubjectsFilter: detect.JobSubject})
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := info.State.Subjects[detect.JobSubject]
+		if n == 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d finished jobs still stored, want 0", n)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
 func TestRunRetriesRejectedResult(t *testing.T) {
 	s := startNATS(t, -1, t.TempDir())
 	nc, err := nats.Connect(s.ClientURL())
@@ -147,14 +187,17 @@ func TestRunRetriesRejectedResult(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// One job fills the stream, so it rejects the worker's result.
+	// One result fills the stream, so it rejects the worker's result.
 	cfg := &nats.StreamConfig{
 		Name:     detect.StreamName,
-		Subjects: []string{detect.JobSubject, detect.ResultSubject},
+		Subjects: []string{detect.ResultSubject},
 		MaxMsgs:  1,
 		Discard:  nats.DiscardNew,
 	}
 	if _, err := js.AddStream(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := js.Publish(detect.ResultSubject, []byte("{}")); err != nil {
 		t.Fatal(err)
 	}
 
@@ -178,7 +221,7 @@ func TestRunRetriesRejectedResult(t *testing.T) {
 	// The first try is over once the job is acked or delivered again.
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		info, err := js.ConsumerInfo(detect.StreamName, "faro-worker")
+		info, err := js.ConsumerInfo(detect.JobStreamName, "faro-worker")
 		if err == nil && (info.AckFloor.Consumer >= 1 || info.Delivered.Consumer >= 2) {
 			break
 		}
@@ -213,8 +256,20 @@ func TestRunReachesJobsBehindFailingOnes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	startWorker(t, s.ClientURL())
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		_, err := js.ConsumerInfo(detect.JobStreamName, "faro-worker")
+		if err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("worker never subscribed: %v", err)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 	// No stream stores results, so every matching job keeps failing.
-	if _, err := js.AddStream(&nats.StreamConfig{Name: detect.StreamName, Subjects: []string{detect.JobSubject}}); err != nil {
+	if err := js.DeleteStream(detect.StreamName); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"Aspirin 81mg", "Aspirin 81mg", "Aspirin 81mg", "Aspirin 81mg", "Aspirin 81mg", "Lisinopril 10mg"} {
@@ -229,11 +284,9 @@ func TestRunReachesJobsBehindFailingOnes(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	startWorker(t, s.ClientURL())
 
-	deadline := time.Now().Add(20 * time.Second)
 	for {
-		info, err := js.ConsumerInfo(detect.StreamName, "faro-worker")
+		info, err := js.ConsumerInfo(detect.JobStreamName, "faro-worker")
 		if err == nil && info.NumPending == 0 {
 			return
 		}
