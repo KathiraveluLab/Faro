@@ -221,6 +221,23 @@ func TestTciaSourceSeriesResponses(t *testing.T) {
 	}
 }
 
+func TestTciaSourceNoStudies(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/getPatientStudy" {
+			t.Errorf("unexpected request to %s", r.URL.Path)
+		}
+	}))
+	defer ts.Close()
+
+	meta, err := NewTciaSource(ts.URL, "").FetchMetadata("PAT001")
+	if err != nil {
+		t.Fatalf("FetchMetadata failed: %v", err)
+	}
+	if len(meta.Studies) != 0 {
+		t.Errorf("studies = %+v, want none", meta.Studies)
+	}
+}
+
 func TestTciaSourceSeriesConnectionDropped(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/getPatientStudy" {

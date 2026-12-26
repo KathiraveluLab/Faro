@@ -86,7 +86,10 @@ func (s *TciaSource) get(name, key, value string, out any) error {
 		return fmt.Errorf("TCIA API returned status %d", resp.StatusCode)
 	}
 
-	return json.NewDecoder(resp.Body).Decode(out)
+	if err := json.NewDecoder(resp.Body).Decode(out); err != nil && err != io.EOF {
+		return err
+	}
+	return nil
 }
 
 func (s *TciaSource) getStudies(patientID string) ([]types.StudyLevel, error) {
@@ -124,7 +127,7 @@ func (s *TciaSource) getSeries(studyUID string) ([]types.SeriesLevel, error) {
 		Modality          string `json:"Modality"`
 	}
 
-	if err := s.get("getSeries", "StudyInstanceUID", studyUID, &tciaSeries); err != nil && err != io.EOF {
+	if err := s.get("getSeries", "StudyInstanceUID", studyUID, &tciaSeries); err != nil {
 		return nil, err
 	}
 
