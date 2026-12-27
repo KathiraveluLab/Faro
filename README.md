@@ -17,6 +17,7 @@ The core methodologies include:
 
 - **Clinical Normalization Layer**: Automatically handles medical acronyms (e.g., ASA, HCTZ) and standardizes measurement units for high-precision matching.
 - **Hierarchical Metadata Comparison**: Identifies duplicates in massive medical image archives by analyzing Study and Series hierarchies without processing raw binary files.
+- **CSV Import**: Scans your own exports for duplicates, within one file and across files.
 - **Hybrid Storage Layer**: Combines thread-safe in-memory processing with persistent Key-Value storage (BadgerDB) for resilient and scalable operations.
 - **Go-Native Concurrency**: Leverages goroutines and channels for efficient, parallel duplicate scanning.
 
@@ -61,6 +62,30 @@ This mode runs the Faro Master engine with an in-memory database and an embedded
 go run cmd/faro/main.go
 ```
 The **Resolution Dashboard** will be available at: `http://localhost:8089`
+
+#### Scanning your own records
+Pass one or more CSV files to scan them instead of the demo records. The records of all files are compared with each other, so duplicates between two exports are found as well as those within one.
+
+```bash
+go run cmd/faro/main.go north.csv south.csv
+```
+
+Each file needs a header row with these columns, in any order. Other columns are ignored.
+
+| Column | Content |
+| --- | --- |
+| `id` | Unique within the file. |
+| `patient_name` | Records that name different patients are never matched. |
+| `record_text` | The text to compare, such as `Aspirin 81 mg`. |
+| `source` | Optional: the system the record comes from. |
+
+```csv
+id,patient_name,record_text
+1,John Doe,ASA 81mg
+2,Jane Smith,Warfarin 5mg
+```
+
+Files must be UTF-8 (in Excel: *CSV UTF-8*) and can be separated by commas, semicolons or tabs. Results name a record by its file and ID, such as `north/1`. If a row cannot be used, Faro names the line and stops without scanning. If a NATS server is running, the records are also sent to it, as in distributed mode.
 
 ### Option 2: Distributed Mode (Resilient Cluster)
 This mode uses NATS JetStream for persistent job distribution across multiple worker nodes.
