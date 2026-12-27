@@ -15,6 +15,11 @@ import (
 // with spaces separates words, as in "er 24 - 500mg".
 var dosePattern = regexp.MustCompile(`(\.?\d+(?:[.,]\d+|[–-]\d+|[\s\p{Z}]*/[\s\p{Z}]*\d+|[\s\p{Z}]000)*)((?:mcg|mg|g|ml|l|units|iu|meq|mmol)\b|%)`)
 
+// strengthPattern finds numbers joined by a slash or hyphen, with or without a
+// unit, as in "percocet 5/325". Only those are read without a unit: a single
+// number can be a count or part of a name.
+var strengthPattern = regexp.MustCompile(`\.?\d+(?:[.,]\d+)*(?:(?:[\s\p{Z}]*/[\s\p{Z}]*|[–-])\.?\d+(?:[.,]\d+)*)+`)
+
 // plainNumber matches a number that can only be read one way, unlike "2,5".
 var plainNumber = regexp.MustCompile(`^(\d+|[1-9]\d{0,2}(,\d{3})+)?(\.\d+)?$`)
 
@@ -53,6 +58,9 @@ type PreparedRecord struct {
 	// canonicalName is name with every dose in its canonical spelling.
 	canonicalName string
 	doses         []dose
+	// strengths holds the numbers of a combination, "5-325" for "5/325" or
+	// "5mg/325mg". They are compared when one of the names has no unit.
+	strengths string
 }
 
 // Prepare extracts comparison fields once per record.
@@ -64,6 +72,7 @@ func Prepare(r types.Record, norm Normalizer) PreparedRecord {
 		patient:       strings.ToLower(strings.TrimSpace(r.Attributes["patient"])),
 		canonicalName: canonicalize(name, doses),
 		doses:         doses,
+		strengths:     findStrengths(name, doses),
 	}
 }
 
@@ -72,6 +81,9 @@ func (a PreparedRecord) Score(b PreparedRecord, measure SimilarityMeasure) float
 		return 0
 	}
 	if len(a.doses) == 0 || len(b.doses) == 0 {
+		if differentStrengths(a.strengths, b.strengths) {
+			return 0
+		}
 		return measure.Compare(a.name, b.name)
 	}
 	// Doses are compared in order, so "a 10mg b 20mg" and "a 20mg b 10mg"
@@ -92,6 +104,37 @@ func (a PreparedRecord) Score(b PreparedRecord, measure SimilarityMeasure) float
 	// Same amounts written differently, such as "1g" and "1000mg": compare
 	// with both written the same way so the spelling does not lower the score.
 	return measure.Compare(a.canonicalName, b.canonicalName)
+}
+
+// findStrengths returns the numbers of a name's doses as they are written, or the
+// first joined numbers if it has no doses. A later pair is often a date.
+func findStrengths(name string, doses []dose) string {
+	if len(doses) == 0 {
+		return canonicalDose(strengthPattern.FindString(name), "")
+	}
+	var numbers []string
+	for _, d := range doses {
+		amount := strings.TrimRight(d.text, "abcdefghijklmnopqrstuvwxyz%")
+		numbers = append(numbers, canonicalDose(amount, ""))
+	}
+	return strings.Join(numbers, "-")
+}
+
+// differentStrengths reports whether two combinations have other numbers. The
+// missing units are unknown, and "1/20" can be 1mg/20mcg, so numbers a factor
+// 1000 apart, such as "20" and "0.02", count as the same. A comma is only left
+// in a number that isn't clear, such as "2,5", so that is not compared.
+func differentStrengths(a, b string) bool {
+	as, bs := strings.Split(a, "-"), strings.Split(b, "-")
+	if len(as) < 2 || len(as) != len(bs) || strings.Contains(a+b, ",") {
+		return false
+	}
+	for i := range as {
+		if as[i] != bs[i] && movePoint(as[i], 3) != bs[i] && movePoint(bs[i], 3) != as[i] {
+			return true
+		}
+	}
+	return false
 }
 
 // findDoses returns the doses in a normalized name, in the order they appear.
