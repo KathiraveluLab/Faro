@@ -103,7 +103,11 @@ func run(ctx context.Context, natsURL string, opts ...nats.Option) error {
 						IsDuplicate: true,
 					}
 					data, _ := json.Marshal(result)
-					nc.Publish(detect.ResultSubject, data)
+					if _, err := js.Publish(detect.ResultSubject, data); err != nil {
+						fmt.Printf("Publishing result failed: %v\n", err)
+						msg.NakWithDelay(retryWait)
+						continue
+					}
 					fmt.Printf("Duplicate Found: %s <-> %s (%.2f)\n", job.RecordA.ID, job.RecordB.ID, score)
 				}
 
