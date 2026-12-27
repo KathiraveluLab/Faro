@@ -106,6 +106,72 @@ func TestRunProcessesJobs(t *testing.T) {
 	}
 }
 
+func TestRunRetriesRejectedResult(t *testing.T) {
+	s := startNATS(t, -1, t.TempDir())
+	nc, err := nats.Connect(s.ClientURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer nc.Close()
+	js, err := nc.JetStream()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// One job fills the stream, so it rejects the worker's result.
+	cfg := &nats.StreamConfig{
+		Name:     detect.StreamName,
+		Subjects: []string{detect.JobSubject, detect.ResultSubject},
+		MaxMsgs:  1,
+		Discard:  nats.DiscardNew,
+	}
+	if _, err := js.AddStream(cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	o, err := detect.NewNatsOrchestrator(s.ClientURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer o.Close()
+	got := make(chan types.SimilarityResult, 10)
+	if err := o.SubscribeResults(func(res types.SimilarityResult) { got <- res }); err != nil {
+		t.Fatal(err)
+	}
+	if err := o.PublishJobs([]types.Record{
+		{ID: "REC001", Attributes: map[string]string{"name": "ASA 81mg"}},
+		{ID: "REC002", Attributes: map[string]string{"name": "Aspirin 81 mg"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	startWorker(t, s.ClientURL())
+
+	// The first try is over once the job is acked or delivered again.
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		info, err := js.ConsumerInfo(detect.StreamName, "faro-worker")
+		if err == nil && (info.AckFloor.Consumer >= 1 || info.Delivered.Consumer >= 2) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("worker never tried the job: info %+v, err %v", info, err)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	cfg.MaxMsgs = -1
+	if _, err := js.UpdateStream(cfg); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case res := <-got:
+		if res.RecordA != "REC001" || res.RecordB != "REC002" || !res.IsDuplicate {
+			t.Fatalf("got result %+v, want REC001 <-> REC002 as duplicate", res)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("result was lost after the stream rejected it")
+	}
+}
+
 func TestRunStopsOnCancel(t *testing.T) {
 	s := startNATS(t, -1, t.TempDir())
 	ctx, cancel := context.WithCancel(context.Background())
