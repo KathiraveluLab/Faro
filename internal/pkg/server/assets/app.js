@@ -21,10 +21,16 @@ document.addEventListener('DOMContentLoaded', () => {
     };
 
     // 2. Statistics Polling
+    let clicks = 0; // pairs resolved on this page
+
     async function updateStats() {
+        const before = clicks;
         try {
             const resp = await fetch('/api/stats');
             const data = await resp.json();
+            if (before !== clicks) {
+                return updateStats(); // these counts can be older than the click
+            }
             statScanned.textContent = data.total_records;
             statDuplicates.textContent = data.duplicates;
             statResolved.textContent = data.resolved;
@@ -86,15 +92,17 @@ document.addEventListener('DOMContentLoaded', () => {
         try {
             const resp = await fetch('/api/duplicates');
             const dups = await resp.json();
-            (dups || []).forEach(addDiscoveryRow);
+            const alreadyShown = (dups || []).filter(dup => !addDiscoveryRow(dup));
+            if (alreadyShown.length > 0) {
+                updateStats(); // the WebSocket counted these stored pairs as new
+            }
         } catch (err) {
             console.error('Failed to load duplicates:', err);
         }
     }
 
     updateStats();
-    // Count again after loading: the WebSocket may have counted pairs that were already stored.
-    loadDuplicates().then(updateStats);
+    loadDuplicates();
     setInterval(updateStats, 10000); // Poll every 10 seconds
 
     window.resolvePair = async (a, b, btn) => {
@@ -113,7 +121,9 @@ document.addEventListener('DOMContentLoaded', () => {
                 row.style.background = '#f0fff0';
                 btn.disabled = true;
                 btn.textContent = 'Resolved';
+                row.querySelector('.status').textContent = 'Resolved';
                 
+                clicks++;
                 incrementStat(statResolved);
                 let potential = parseInt(statDuplicates.textContent);
                 statDuplicates.textContent = potential - 1;
