@@ -63,6 +63,27 @@ func TestCompareStudiesSeriesOverlap(t *testing.T) {
 			wantScore: 0.0,
 			wantDup:   false,
 		},
+		{
+			name:      "blank_uids_only",
+			seriesA:   []string{""},
+			seriesB:   []string{""},
+			wantScore: 0.0,
+			wantDup:   false,
+		},
+		{
+			name:      "blank_and_disjoint_uids",
+			seriesA:   []string{"", "1.2.3.1"},
+			seriesB:   []string{"", "1.2.3.2"},
+			wantScore: 0.0,
+			wantDup:   false,
+		},
+		{
+			name:      "blank_and_shared_uid",
+			seriesA:   []string{"", "1.2.3.1"},
+			seriesB:   []string{"1.2.3.1"},
+			wantScore: 1.0,
+			wantDup:   true,
+		},
 	}
 
 	d := MetadataDetector{}
@@ -92,5 +113,14 @@ func TestCompareStudiesSeriesOverlap(t *testing.T) {
 				t.Fatalf("asymmetric results: ab=%+v ba=%+v", ab[0], ba[0])
 			}
 		})
+	}
+}
+
+func TestCompareStudiesSkipsBlankStudyUIDs(t *testing.T) {
+	a := makeStudyMetadata("PAT001", "", "1.2.3.1")
+	b := makeStudyMetadata("PAT002", "", "1.2.3.1")
+
+	if results := (MetadataDetector{}).CompareStudies(a, b); len(results) != 0 {
+		t.Fatalf("got %+v, want no results for blank study UIDs", results)
 	}
 }
