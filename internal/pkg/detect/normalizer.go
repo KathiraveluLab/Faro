@@ -80,7 +80,7 @@ func (n *ClinicalNormalizer) Normalize(input string) string {
 	})
 
 	brand, dose, _ := strings.Cut(res, " ")
-	if generic, ok := demoBrands[brand]; ok && dose != "" && dosePattern.FindString(dose) == dose && !strings.ContainsAny(dose, "/–-") {
+	if generic, ok := demoBrands[brand]; ok && dose != "" && dosePattern.FindString(dose) == dose {
 		return generic + " " + dose
 	}
 	return strings.TrimSpace(res)

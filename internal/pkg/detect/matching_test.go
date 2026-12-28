@@ -1,6 +1,7 @@
 package detect
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -39,10 +40,10 @@ func TestFindDoses(t *testing.T) {
 		{"sodium 10mmol", []string{"10mmol"}},
 		{"dextrose 5% 1l", []string{"5%", "1000ml"}},
 		// Numbers that share a unit.
-		{"oxycodone 5/325mg", []string{"5-325mg"}},
-		{"oxycodone 5.0 / 325mg", []string{"5-325mg"}},
-		{"carbidopa 12.5-50-200mg", []string{"12.5-50-200mg"}},
-		{"morphine 0.5\u20131g", []string{"500-1000mg"}},
+		{"oxycodone 5/325mg", []string{"5mg", "325mg"}},
+		{"oxycodone 5.0 / 325mg", []string{"5mg", "325mg"}},
+		{"carbidopa 12.5-50-200mg", []string{"12.5mg", "50mg", "200mg"}},
+		{"morphine 0.5\u20131g", []string{"500mg", "1000mg"}},
 		// Numbers that can be read in more than one way stay as written.
 		{"warfarin 2,5mg", []string{"2,5mg"}},
 		{"warfarin 2,5g", []string{"2,5g"}},
@@ -58,7 +59,7 @@ func TestFindDoses(t *testing.T) {
 		{"heparin-1,000units", []string{"1000units"}},
 		{"heparin1,000units", []string{"1000units"}},
 		{"vitamin d-1,000iu", []string{"1000iu"}},
-		{"augmentin-875/125mg", []string{"875-125mg"}},
+		{"augmentin-875/125mg", []string{"875mg", "125mg"}},
 		{"warfarin-.5mg", []string{"0.5mg"}},
 		{"warfarin-2,5mg", []string{"2,5mg"}},
 		{"vitamin d3,1000iu", []string{"1000iu"}},
@@ -67,6 +68,15 @@ func TestFindDoses(t *testing.T) {
 		{"warfarin5mg", []string{"5mg"}},
 		{"tab.500mg", []string{"500mg"}},
 		{"aspirin,81mg", []string{"81mg"}},
+		{"percocet 5mg/325", []string{"5mg", "325"}},
+		{"percocet 5+325mg", []string{"5mg", "325mg"}},
+		{"percocet 5/325 exp 01/26", []string{"5", "325"}},
+		{"percocet 5mg/325mg exp 01/26", []string{"5mg", "325mg"}},
+		{"nicotine 21mg/24hr", []string{"21mg", "24"}},
+		{"metoprolol 25mg/2x daily", []string{"25mg"}},
+		{"insulin 70/30 100units/ml", []string{"70", "30", "100units"}},
+		{"vitamin b12+500mcg", []string{"0.5mg"}},
+		{"vitamin d5mg/5ml", []string{"5mg", "5ml"}},
 		{"metformin", nil},
 		{"asap 10", nil},
 	} {
@@ -167,6 +177,28 @@ func TestScoreSeparatesDifferentDoses(t *testing.T) {
 		{"Calcium/Vitamin D 1,000/400 tablet", "Calcium/Vitamin D 1000/400 tablet", true},
 		{"Calcium/Vitamin D 1,000/400 tablet", "Calcium/Vitamin D 1200/400 tablet", false},
 		{"Tylenol 3", "Tylenol #3", true},
+		// A number that shares a later unit, or has none.
+		{"Amoxicillin 250/5 ml", "Amoxicillin 250 mg/5 ml", true},
+		{"Amoxicillin 125/5 ml", "Amoxicillin 250 mg/5 ml", false},
+		{"Loestrin 1/20 mcg", "Loestrin 1 mg/20 mcg", true},
+		{"Fioricet 50 mg/325/40", "Fioricet 50/325/40 mg", true},
+		{"Fioricet 50 mg/325/40", "Fioricet 50/300/40 mg", false},
+		{"Nicotine 21 mg/24 hr", "Nicotine 21mg/24hr", true},
+		{"Nicotine 21 mg/24 hr", "Nicotine 14 mg/24 hr", false},
+		{"Metoprolol 25mg-30 tablets", "Metoprolol 25mg-90 tablets", true},
+		{"Metoprolol 25mg-30 tablets", "Metoprolol 50mg-30 tablets", false},
+		{"Metoprolol 25mg/30 tablets", "Metoprolol 25mg/90 tablets", true},
+		{"Percocet 5mg/325mg", "Percocet 5mg", false},
+		{"Nicotine 21 mg/24hr", "Nicotine 21 mg/16hr", false},
+		{"Nicotine transdermal patch 21 mg/24hr", "Nicotine transdermal patch 21 mg", true},
+		{"Fioricet 50mg-325-40mg", "Fioricet 50mg-300-40mg", false},
+		{"Fioricet 50mg-325-40mg", "Fioricet 50/325/40 mg", true},
+		{"Oxycodone/acetaminophen 5/325 tablet", "Oxycodone/acetaminophen 10/325mg-30 tablet", false},
+		{"Oxycodone/acetaminophen 5/325 tablet", "Oxycodone/acetaminophen 5/325mg-30 tablet", true},
+		{"Percocet 5/325", "Percocet 5mg/325mg tab", true},
+		// The parts of a mixture, next to its concentration.
+		{"Insulin Mix 70/30 100 units/ml", "Insulin Mix 50/50 100 units/ml", false},
+		{"Insulin Mix 70/30 100 units/ml", "Insulin Mix 70-30 100 U/mL", true},
 		// Amounts used to be rounded to the same number.
 		{"Warfarin 9007199254740993 mg", "Warfarin 9007199254740992 mg", false},
 		{"Warfarin 0.0000004 mg", "Warfarin 0.0000001 mg", false},
@@ -175,8 +207,37 @@ func TestScoreSeparatesDifferentDoses(t *testing.T) {
 		{"Metoprolol 25mg 30 tablets", "Metoprolol 25mg 90 tablets", true},
 		{"Hydrochlorothiazide", "Hydrochlorothiazide 5mg", true},
 	} {
-		if score := prepared(tc.a).Score(prepared(tc.b), Levenshtein{}); (score > 0.8) != tc.same {
+		score := prepared(tc.a).Score(prepared(tc.b), Levenshtein{})
+		if (score > 0.8) != tc.same {
 			t.Errorf("%q vs %q: score %.3f, want match %t", tc.a, tc.b, score, tc.same)
+		}
+		if back := prepared(tc.b).Score(prepared(tc.a), Levenshtein{}); back != score {
+			t.Errorf("%q vs %q: score %.3f, but %.3f the other way", tc.a, tc.b, score, back)
+		}
+	}
+}
+
+// Every way to write a combination has to match every other way, and only when
+// the amounts are the same.
+func TestScoreCombinationSpellings(t *testing.T) {
+	spellings := []string{
+		"%s/%s", "%s-%s", "%s / %s", "%s/%s mg", "%s/%smg", "%s-%s mg", "%s / %s mg", "%s+%s mg",
+		"%s mg/%s mg", "%smg/%smg", "%s mg / %s mg", "%smg-%smg", "%s mg - %s mg", "%s mg + %s mg",
+		"%s mg and %s mg", "%s mg, %s mg", "%s milligrams/%s milligrams", "%s.0 mg/%s mg",
+		"%s mg/%s", "%smg / %s",
+	}
+	for _, x := range spellings {
+		for _, y := range spellings {
+			for _, tc := range []struct {
+				first, second string
+				same          bool
+			}{{"5", "325", true}, {"10", "325", false}, {"5", "500", false}, {"325", "5", false}} {
+				a := "Percocet " + fmt.Sprintf(x, "5", "325")
+				b := "Percocet " + fmt.Sprintf(y, tc.first, tc.second)
+				if score := prepared(a).Score(prepared(b), Levenshtein{}); (score > 0.8) != tc.same || !tc.same && score != 0 {
+					t.Errorf("%q vs %q: score %.3f, want match %t", a, b, score, tc.same)
+				}
+			}
 		}
 	}
 }
@@ -185,7 +246,7 @@ func TestPrepareCanonicalName(t *testing.T) {
 	for in, want := range map[string]string{
 		"Vitamin B12\u2013500 mcg daily":   "vitamin b12\u20130.5mg daily",
 		"Heparin 10\u00a0000 units/ml":     "heparin 10000units/ml",
-		"Oxycodone .5 / 325.0 mg, 1 g Tab": "oxycodone 0.5-325mg, 1000mg tab",
+		"Oxycodone .5 / 325.0 mg, 1 g Tab": "oxycodone 0.5mg-325mg-1000mg tab",
 	} {
 		if got := prepared(in).canonicalName; got != want {
 			t.Errorf("canonical name of %q = %q, want %q", in, got, want)
