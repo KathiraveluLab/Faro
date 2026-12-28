@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net"
 	"testing"
@@ -169,6 +170,48 @@ func TestRunRetriesRejectedResult(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("result was lost after the stream rejected it")
+	}
+}
+
+func TestRunReachesJobsBehindFailingOnes(t *testing.T) {
+	s := startNATS(t, -1, t.TempDir())
+	nc, err := nats.Connect(s.ClientURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer nc.Close()
+	js, err := nc.JetStream()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// No stream stores results, so every matching job keeps failing.
+	if _, err := js.AddStream(&nats.StreamConfig{Name: detect.StreamName, Subjects: []string{detect.JobSubject}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"Aspirin 81mg", "Aspirin 81mg", "Aspirin 81mg", "Aspirin 81mg", "Aspirin 81mg", "Lisinopril 10mg"} {
+		data, err := json.Marshal(detect.Job{
+			RecordA: types.Record{ID: "REC001", Attributes: map[string]string{"name": "Aspirin 81mg"}},
+			RecordB: types.Record{ID: "REC002", Attributes: map[string]string{"name": name}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := js.Publish(detect.JobSubject, data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	startWorker(t, s.ClientURL())
+
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		info, err := js.ConsumerInfo(detect.StreamName, "faro-worker")
+		if err == nil && info.NumPending == 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("worker never reached the last job: info %+v, err %v", info, err)
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 }
 
