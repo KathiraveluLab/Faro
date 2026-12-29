@@ -6,19 +6,75 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // 1. WebSocket Setup
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
+    const streamIndicator = document.getElementById('stream-indicator');
+    const streamStatus = document.getElementById('stream-status');
+    const firstRetryDelay = 1000;
+    const maxRetryDelay = 10000;
+    let retryDelay = firstRetryDelay;
+    let missedResults = false; // the connection was down, so the table can be out of date
 
-    ws.onmessage = (event) => {
-        const result = JSON.parse(event.data);
-        if (addDiscoveryRow(result)) {
-            incrementStat(statDuplicates);
+    function connect() {
+        const ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
+
+        ws.onopen = async () => {
+            if (missedResults) {
+                try {
+                    await syncWithServer();
+                } catch (err) {
+                    console.error('Failed to sync after reconnecting:', err);
+                    ws.close(); // onclose tries again
+                    return;
+                }
+            }
+            if (ws.readyState !== WebSocket.OPEN) {
+                return; // closed again while syncing
+            }
+            missedResults = false;
+            retryDelay = firstRetryDelay;
+            streamIndicator.classList.remove('offline');
+            streamStatus.textContent = 'Real-time Stream Active';
+        };
+
+        ws.onmessage = (event) => {
+            const result = JSON.parse(event.data);
+            activeSyncs.forEach(arrived => arrived.push(result));
+            if (addDiscoveryRow(result)) {
+                incrementStat(statDuplicates);
+            }
+        };
+
+        // Also runs when a connection attempt fails.
+        ws.onclose = () => {
+            missedResults = true;
+            streamIndicator.classList.add('offline');
+            streamStatus.textContent = 'Connection lost. Reconnecting…';
+            setTimeout(connect, retryDelay);
+            retryDelay = Math.min(retryDelay * 2, maxRetryDelay);
+        };
+    }
+
+    // Each running sync collects the results that arrive while it loads, as its response can be older.
+    const activeSyncs = new Set();
+
+    // Rebuild the table from the store. A restarted server may not know the pairs shown before.
+    async function syncWithServer() {
+        const arrived = [];
+        activeSyncs.add(arrived);
+        try {
+            const resp = await fetch('/api/duplicates');
+            if (!resp.ok) {
+                throw new Error(`/api/duplicates returned ${resp.status}`);
+            }
+            const stored = await resp.json();
+            discoveryBody.replaceChildren();
+            shownPairs.clear();
+            stored.forEach(addDiscoveryRow);
+            arrived.forEach(addDiscoveryRow);
+        } finally {
+            activeSyncs.delete(arrived);
         }
-    };
-
-    ws.onclose = () => {
-        console.log('WebSocket connection closed. Attempting reconnect...');
-        setTimeout(() => window.location.reload(), 5000);
-    };
+        updateStats();
+    }
 
     // 2. Statistics Polling
     async function updateStats() {
@@ -86,8 +142,22 @@ document.addEventListener('DOMContentLoaded', () => {
     loadDuplicates();
     updateStats();
     setInterval(updateStats, 10000); // Poll every 10 seconds
+    connect();
+
+    function showResolveError(btn, message) {
+        const error = document.createElement('div');
+        error.className = 'resolve-error';
+        error.setAttribute('role', 'alert');
+        error.textContent = `Not resolved: ${message}`;
+        btn.after(error);
+        btn.textContent = 'Resolve';
+        btn.disabled = false;
+    }
 
     window.resolvePair = async (a, b, btn) => {
+        btn.parentElement.querySelector('.resolve-error')?.remove();
+        btn.disabled = true;
+        btn.textContent = 'Resolving…';
         try {
             const resp = await fetch('/api/resolve', {
                 method: 'POST',
@@ -96,6 +166,10 @@ document.addEventListener('DOMContentLoaded', () => {
             });
 
             if (resp.ok) {
+                if (!btn.isConnected) {
+                    await syncWithServer(); // the table was rebuilt while this was saved
+                    return;
+                }
                 // Update UI immediately
                 const row = btn.closest('tr');
                 row.style.transition = 'all 0.5s ease';
@@ -107,9 +181,15 @@ document.addEventListener('DOMContentLoaded', () => {
                 incrementStat(statResolved);
                 let potential = parseInt(statDuplicates.textContent);
                 statDuplicates.textContent = potential - 1;
+            } else {
+                // The server explains its errors in plain text. A proxy may answer with an HTML page.
+                const isText = (resp.headers.get('Content-Type') || '').startsWith('text/plain');
+                const reason = isText ? (await resp.text()).trim() : '';
+                showResolveError(btn, reason || `the server returned an error (${resp.status})`);
             }
         } catch (err) {
             console.error('Resolution failed:', err);
+            showResolveError(btn, 'could not reach the server. Try again.');
         }
     };
 });
