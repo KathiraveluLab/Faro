@@ -38,12 +38,20 @@ func (s *SqlSource) FetchRecords() ([]types.Record, error) {
 	defer rows.Close()
 
 	var records []types.Record
+	seen := make(map[string]bool)
 	for rows.Next() {
 		var id string
 		var src, patient, text sql.NullString
 		if err := rows.Scan(&id, &src, &patient, &text); err != nil {
 			return nil, err
 		}
+		if id == "" {
+			return nil, fmt.Errorf("a row of table %s has an empty id", s.tableName)
+		}
+		if seen[id] {
+			return nil, fmt.Errorf("id %q is used by more than one row of table %s", id, s.tableName)
+		}
+		seen[id] = true
 		records = append(records, types.Record{
 			ID:     id,
 			Source: src.String,

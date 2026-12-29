@@ -135,6 +135,43 @@ func TestSqlSourceFetchRecordsNullColumns(t *testing.T) {
 	}
 }
 
+func TestSqlSourceFetchRecordsRejectsUnusableIDs(t *testing.T) {
+	tests := []struct {
+		name    string
+		id      string
+		wantErr string
+	}{
+		{"repeated_id", "7", `id "7" is used by more than one row`},
+		{"empty_id", "", "empty id"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			db, err := sql.Open("sqlite", ":memory:")
+			if err != nil {
+				t.Fatalf("open sqlite: %v", err)
+			}
+			defer db.Close()
+			db.SetMaxOpenConns(1)
+
+			if _, err := db.Exec("CREATE TABLE records (id TEXT, source TEXT, patient_name TEXT, record_text TEXT)"); err != nil {
+				t.Fatalf("create table: %v", err)
+			}
+			if _, err := db.Exec(`INSERT INTO records VALUES
+				('7', 'north', 'John Doe', 'ASA 81mg'),
+				('8', 'north', 'Jane Smith', 'HCTZ 25mg'),
+				(?, 'south', 'Bob Wilson', 'Metformin 500mg')`, tt.id); err != nil {
+				t.Fatalf("insert rows: %v", err)
+			}
+
+			records, err := NewSqlSource(db, "records").FetchRecords()
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("FetchRecords() = %v, %v, want an error containing %q", records, err, tt.wantErr)
+			}
+		})
+	}
+}
+
 func TestSqlSourceFetchRecordsEmptyTable(t *testing.T) {
 	db, err := sql.Open("sqlite", ":memory:")
 	if err != nil {
