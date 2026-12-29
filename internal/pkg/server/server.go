@@ -41,6 +41,12 @@ func (h *Hub) Run() {
 	for {
 		select {
 		case <-h.done:
+			h.mu.Lock()
+			for client := range h.clients {
+				_ = client.Close()
+				delete(h.clients, client)
+			}
+			h.mu.Unlock()
 			return
 		case client := <-h.register:
 			h.mu.Lock()
@@ -110,7 +116,11 @@ func (s *Server) serveWs(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	s.Hub.register <- conn
+	select {
+	case s.Hub.register <- conn:
+	case <-s.Hub.done:
+		_ = conn.Close()
+	}
 }
 
 func writeJSON(w http.ResponseWriter, v any) {
