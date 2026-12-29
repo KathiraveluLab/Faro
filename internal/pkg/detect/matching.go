@@ -89,8 +89,11 @@ type PreparedRecord struct {
 }
 
 func isPlaceholder(value string) bool {
-	value = strings.TrimSpace(value)
-	return strings.EqualFold(value, "N/A") || strings.EqualFold(value, "unknown")
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "n/a", "na", "none", "null", "unknown":
+		return true
+	}
+	return false
 }
 
 // Prepare extracts comparison fields once per record.
@@ -102,7 +105,7 @@ func Prepare(r types.Record, norm Normalizer) PreparedRecord {
 	name := norm.Normalize(rawName)
 	doses := findDoses(name)
 	patient := strings.ToLower(strings.TrimSpace(r.Attributes["patient"]))
-	if patient == "n/a" || patient == "unknown" {
+	if isPlaceholder(patient) {
 		patient = ""
 	}
 	return PreparedRecord{

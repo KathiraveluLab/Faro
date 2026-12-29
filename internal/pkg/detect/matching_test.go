@@ -275,7 +275,7 @@ func TestScoreSkipsBlankNames(t *testing.T) {
 
 func TestScoreSkipsPlaceholderNames(t *testing.T) {
 	for _, measure := range []SimilarityMeasure{Levenshtein{}, NewMinHash(128, 3)} {
-		for _, name := range []string{"N/A", " n/a ", "UNKNOWN", " Unknown "} {
+		for _, name := range []string{"N/A", " n/a ", "UNKNOWN", " Unknown ", "NA", "None", " null "} {
 			a := prepared(name)
 			if got := a.Score(a, measure); got != 0 {
 				t.Errorf("%s: %q scored %v, want 0", measure.Name(), name, got)

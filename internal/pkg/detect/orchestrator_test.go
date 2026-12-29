@@ -123,7 +123,7 @@ func TestRunMarksMatchesWithNoPatient(t *testing.T) {
 	record := func(id, patient string) types.Record {
 		return types.Record{ID: id, Attributes: map[string]string{"patient": patient, "name": "Metformin 500mg"}}
 	}
-	for _, missing := range []string{"", "  ", "N/A", "unknown"} {
+	for _, missing := range []string{"", "  ", "N/A", "unknown", "NA", "None", " null "} {
 		got := map[[2]string]types.SimilarityResult{}
 		for _, r := range NewOrchestrator(Levenshtein{}, NewClinicalNormalizer(), 2).Run([]types.Record{
 			record("a", "Jane Smith"),
