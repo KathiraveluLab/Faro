@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"faro/internal/pkg/storage"
 	"faro/internal/pkg/types"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -163,6 +164,43 @@ func TestServerHandlerMultipleInstances(t *testing.T) {
 		h.ServeHTTP(rec, req)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("server %d /api/stats status = %d, want 200", i+1, rec.Code)
+		}
+	}
+}
+
+func TestHubStopClosesConnectedClients(t *testing.T) {
+	srv := NewServer(storage.NewMemoryStore())
+	go srv.Hub.Run()
+
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/ws"
+	conn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	if err != nil {
+		t.Fatalf("dial /ws: %v", err)
+	}
+	defer conn.Close()
+
+	waitForClients(t, srv.Hub, 1)
+	srv.Hub.Stop()
+
+	_ = conn.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
+	if _, _, err := conn.ReadMessage(); err == nil {
+		t.Fatal("expected ReadMessage to fail after Hub.Stop, got nil")
+	} else if ne, ok := err.(net.Error); ok && ne.Timeout() {
+		t.Fatalf("expected closed connection after Hub.Stop, got timeout: %v", err)
+	}
+
+	// Connecting after Hub.Stop should not block serveWs; server should close conn.
+	conn2, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	if err == nil {
+		defer conn2.Close()
+		_ = conn2.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
+		if _, _, readErr := conn2.ReadMessage(); readErr == nil {
+			t.Fatal("expected post-stop WebSocket connection to be closed")
+		} else if ne, ok := readErr.(net.Error); ok && ne.Timeout() {
+			t.Fatalf("expected post-stop WebSocket connection to be closed, got timeout: %v", readErr)
 		}
 	}
 }
