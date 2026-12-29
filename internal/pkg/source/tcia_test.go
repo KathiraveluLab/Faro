@@ -252,3 +252,47 @@ func TestTciaSourceSeriesConnectionDropped(t *testing.T) {
 		t.Fatal("expected error for dropped connection, got nil")
 	}
 }
+
+func TestTciaSourceValidation(t *testing.T) {
+	var nilSrc *TciaSource
+	if _, err := nilSrc.FetchMetadata("PAT001"); err == nil {
+		t.Fatal("expected error from nil TciaSource, got nil")
+	}
+
+	if _, err := NewTciaSource("", "").FetchMetadata("PAT001"); err == nil {
+		t.Fatal("expected error for empty BaseURL, got nil")
+	}
+	if _, err := NewTciaSource("/relative/path", "").FetchMetadata("PAT001"); err == nil {
+		t.Fatal("expected error for relative BaseURL, got nil")
+	}
+
+	seriesCalled := false
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/getPatientStudy":
+			w.Write([]byte(`[{"StudyInstanceUID":""}]`))
+		case "/getSeries":
+			seriesCalled = true
+			w.Write([]byte(`[]`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer ts.Close()
+
+	src := NewTciaSource(ts.URL, "")
+	if _, err := src.FetchMetadata(""); err == nil {
+		t.Fatal("expected error for empty patientID, got nil")
+	}
+
+	meta, err := src.FetchMetadata("PAT001")
+	if err != nil {
+		t.Fatalf("FetchMetadata failed: %v", err)
+	}
+	if seriesCalled {
+		t.Fatal("expected getSeries not to be called for empty StudyInstanceUID")
+	}
+	if len(meta.Studies) != 1 || len(meta.Studies[0].Series) != 0 {
+		t.Errorf("unexpected studies: %+v", meta.Studies)
+	}
+}

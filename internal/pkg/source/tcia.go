@@ -41,6 +41,13 @@ func (s *TciaSource) FetchRecords() ([]types.Record, error) {
 }
 
 func (s *TciaSource) FetchMetadata(patientID string) (types.MedicalImageMetadata, error) {
+	if s == nil {
+		return types.MedicalImageMetadata{}, fmt.Errorf("tcia source is nil")
+	}
+	if patientID == "" {
+		return types.MedicalImageMetadata{}, fmt.Errorf("patient ID must not be empty")
+	}
+
 	// 1. Fetch Studies for the Patient
 	studies, err := s.getStudies(patientID)
 	if err != nil {
@@ -57,9 +64,15 @@ func (s *TciaSource) FetchMetadata(patientID string) (types.MedicalImageMetadata
 }
 
 func (s *TciaSource) get(name, key, value string, out any) error {
+	if s == nil {
+		return fmt.Errorf("tcia source is nil")
+	}
 	base, err := url.Parse(s.BaseURL)
 	if err != nil {
 		return err
+	}
+	if base.Scheme == "" || base.Host == "" {
+		return fmt.Errorf("invalid TCIA base URL %q", s.BaseURL)
 	}
 	endpoint := base.JoinPath(name)
 	q := endpoint.Query()
@@ -105,9 +118,13 @@ func (s *TciaSource) getStudies(patientID string) ([]types.StudyLevel, error) {
 
 	var studies []types.StudyLevel
 	for _, ts := range tciaStudies {
-		series, err := s.getSeries(ts.StudyInstanceUID)
-		if err != nil {
-			return nil, err
+		var series []types.SeriesLevel
+		if ts.StudyInstanceUID != "" {
+			var err error
+			series, err = s.getSeries(ts.StudyInstanceUID)
+			if err != nil {
+				return nil, err
+			}
 		}
 		studies = append(studies, types.StudyLevel{
 			StudyInstanceUID: ts.StudyInstanceUID,
