@@ -49,7 +49,9 @@ func (m *MemoryStore) PutDuplicate(result types.SimilarityResult) error {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.duplicates[duplicateKey(result.RecordA, result.RecordB)] = result
+	key := duplicateKey(result.RecordA, result.RecordB)
+	result.Resolved = result.Resolved || resolvedBefore(m.duplicates[key], result)
+	m.duplicates[key] = result
 	return nil
 }
 

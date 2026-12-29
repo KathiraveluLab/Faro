@@ -6,11 +6,14 @@ import (
 	"faro/internal/pkg/types"
 	"fmt"
 	"github.com/dgraph-io/badger/v4"
+	"sync"
 )
 
 // BadgerStore implements the Store interface using BadgerDB for persistence.
 type BadgerStore struct {
 	db *badger.DB
+	// dupMu keeps two PutDuplicate calls for one pair from conflicting.
+	dupMu sync.Mutex
 }
 
 // NewBadgerStore initializes a new BadgerDB at the specified path.
@@ -64,14 +67,27 @@ func (s *BadgerStore) PutDuplicate(result types.SimilarityResult) error {
 	if result.RecordA == "" || result.RecordB == "" {
 		return ErrEmptyRecordID
 	}
-	data, err := json.Marshal(result)
-	if err != nil {
-		return err
-	}
+	key := []byte("dup:" + duplicateKey(result.RecordA, result.RecordB))
 
-	key := "dup:" + duplicateKey(result.RecordA, result.RecordB)
+	s.dupMu.Lock()
+	defer s.dupMu.Unlock()
 	return s.db.Update(func(txn *badger.Txn) error {
-		return txn.Set([]byte(key), data)
+		var old types.SimilarityResult
+		item, err := txn.Get(key)
+		if err == nil {
+			err = item.Value(func(val []byte) error {
+				return json.Unmarshal(val, &old)
+			})
+		}
+		if err != nil && !errors.Is(err, badger.ErrKeyNotFound) {
+			return err
+		}
+		result.Resolved = result.Resolved || resolvedBefore(old, result)
+		data, err := json.Marshal(result)
+		if err != nil {
+			return err
+		}
+		return txn.Set(key, data)
 	})
 }
 
