@@ -7,6 +7,7 @@ import (
 	"faro/internal/pkg/source"
 	"faro/internal/pkg/storage"
 	"faro/internal/pkg/types"
+	"flag"
 	"fmt"
 	"os"
 
@@ -15,6 +16,12 @@ import (
 )
 
 func main() {
+	flag.Usage = func() {
+		fmt.Fprintln(flag.CommandLine.Output(), "Usage: faro [file.csv ...]\n\nScans the records of the CSV files for duplicates, or built-in demo records if no file is given.")
+	}
+	flag.Parse()
+	files := flag.Args()
+
 	fmt.Println("Faro Near-Duplicate Detection Engine (Prototype)")
 
 	// 1. Initialize storage and components
@@ -32,36 +39,17 @@ func main() {
 
 	// 3. Initialize Source Adapters (Phase 5)
 	fmt.Println("\nInitializing Source Adapters...")
-	db, _ := sql.Open("sqlite", ":memory:")
-	db.Exec("CREATE TABLE records (id TEXT, source TEXT, patient_name TEXT, record_text TEXT)")
-	db.Exec("INSERT INTO records VALUES ('REC001', 'MySQL', 'John Doe', 'ASA 81mg')")
-	db.Exec("INSERT INTO records VALUES ('REC002', 'MongoDB', 'John Doe', 'Aspirin 81 mg')")
-	db.Exec("INSERT INTO records VALUES ('REC003', 'CSV', 'Jane Smith', 'HCTZ 25 milligram')")
-	db.Exec("INSERT INTO records VALUES ('REC004', 'SQL', 'Jane Smith', 'Hydrochlorothiazide 25mg')")
-	db.Exec("INSERT INTO records VALUES ('REC005', 'Postgres', 'Bob Wilson', 'Metformin 500mg')")
-	db.Exec("INSERT INTO records VALUES ('REC006', 'Dicom', 'Bob Wilson', 'Glucophage 500 mg')")
-	db.Exec("INSERT INTO records VALUES ('REC007', 'Excel', 'Alice Brown', 'Lisinopril 10mg')")
-	db.Exec("INSERT INTO records VALUES ('REC008', 'Redis', 'Alice Brown', 'Prinivil 10 mg')")
-	db.Exec("INSERT INTO records VALUES ('REC009', 'Oracle', 'Charlie Davis', 'Atorvastatin 20mg')")
-	db.Exec("INSERT INTO records VALUES ('REC010', 'FHIR', 'Charlie Davis', 'Lipitor 20 mg')")
-	db.Exec("INSERT INTO records VALUES ('REC011', 'S3', 'Eve Miller', 'Amoxicillin 500mg')")
-	db.Exec("INSERT INTO records VALUES ('REC012', 'GCS', 'Eve Miller', 'Amoxil 500 mg')")
-	db.Exec("INSERT INTO records VALUES ('REC013', 'Local', 'Frank White', 'Ibuprofen 400mg')")
-	db.Exec("INSERT INTO records VALUES ('REC014', 'Cloud', 'Frank White', 'Advil 400 mg')")
-	db.Exec("INSERT INTO records VALUES ('REC015', 'Legacy', 'Grace Hopper', 'Warfarin 5mg TAB')")
-	db.Exec("INSERT INTO records VALUES ('REC016', 'Web', 'Grace Hopper', 'Warfarin 5 mg tablet')")
-	db.Exec("INSERT INTO records VALUES ('REC017', 'API', 'Alan Turing', 'Atorvastatin 40mg')")
-	db.Exec("INSERT INTO records VALUES ('REC018', 'App', 'Alan Turing', 'Atorvastaten 40 mg')")
-	db.Exec("INSERT INTO records VALUES ('REC019', 'CSV2', 'Ada Lovelace', 'Metoprolol 25mg')")
-	db.Exec("INSERT INTO records VALUES ('REC020', 'DB2', 'Ada Lovelace', 'Metoprolol Tartrate 25mg')")
-
-	sqlSource := source.NewSqlSource(db, "records")
-	records, err := sqlSource.FetchRecords()
-	if err != nil {
-		fmt.Printf("Error: %v\n", err)
-		return
+	var records []types.Record
+	var err error
+	if len(files) > 0 {
+		records, err = loadFiles(files)
+	} else {
+		records, err = loadDemo()
 	}
-	fmt.Printf("Fetched %d records via SQLSource.\n", len(records))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
+	}
 
 	for _, r := range records {
 		store.PutRecord(r)
@@ -80,19 +68,21 @@ func main() {
 		srv.BroadcastDiscovery(res)
 	}
 
-	// 5. Hierarchical Metadata (Phase 2)
-	fmt.Println("\nChecking Hierarchical Metadata...")
-	src := &source.MockSource{}
-	imageSetA, _ := src.FetchMetadata("PAT001")
-	imageSetB, _ := src.FetchMetadata("PAT001-CONFLICT")
-	
-	metaDetector := detect.MetadataDetector{}
-	metaResults := metaDetector.CompareStudies(imageSetA, imageSetB)
-	for _, res := range metaResults {
-		if res.IsDuplicate {
-			fmt.Printf("Hierarchy Match! [%s <-> %s] Similarity: %.2f%%\n", res.RecordA, res.RecordB, res.Score*100)
-			store.PutDuplicate(res)
-			srv.BroadcastDiscovery(res)
+	// 5. Hierarchical Metadata (Phase 2), on demo studies: CSV files hold no imaging metadata
+	if len(files) == 0 {
+		fmt.Println("\nChecking Hierarchical Metadata...")
+		src := &source.MockSource{}
+		imageSetA, _ := src.FetchMetadata("PAT001")
+		imageSetB, _ := src.FetchMetadata("PAT001-CONFLICT")
+
+		metaDetector := detect.MetadataDetector{}
+		metaResults := metaDetector.CompareStudies(imageSetA, imageSetB)
+		for _, res := range metaResults {
+			if res.IsDuplicate {
+				fmt.Printf("Hierarchy Match! [%s <-> %s] Similarity: %.2f%%\n", res.RecordA, res.RecordB, res.Score*100)
+				store.PutDuplicate(res)
+				srv.BroadcastDiscovery(res)
+			}
 		}
 	}
 
@@ -123,4 +113,56 @@ func main() {
 	fmt.Println("\nEngine is running. Dashboard active at http://localhost:8089")
 	fmt.Println("Press Ctrl+C to terminate.")
 	select {} // Keep running for the dashboard
+}
+
+// loadFiles reads the records of all the CSV files, to be compared as one set.
+func loadFiles(paths []string) ([]types.Record, error) {
+	sources, err := source.NewCsvSources(paths)
+	if err != nil {
+		return nil, err
+	}
+	var records []types.Record
+	for i, src := range sources {
+		fetched, err := src.FetchRecords()
+		if err != nil {
+			return nil, err
+		}
+		fmt.Printf("Fetched %d records from %s.\n", len(fetched), paths[i])
+		records = append(records, fetched...)
+	}
+	return records, nil
+}
+
+// loadDemo reads the built-in demonstration records through the SQL source.
+func loadDemo() ([]types.Record, error) {
+	db, _ := sql.Open("sqlite", ":memory:")
+	db.Exec("CREATE TABLE records (id TEXT, source TEXT, patient_name TEXT, record_text TEXT)")
+	db.Exec("INSERT INTO records VALUES ('REC001', 'MySQL', 'John Doe', 'ASA 81mg')")
+	db.Exec("INSERT INTO records VALUES ('REC002', 'MongoDB', 'John Doe', 'Aspirin 81 mg')")
+	db.Exec("INSERT INTO records VALUES ('REC003', 'CSV', 'Jane Smith', 'HCTZ 25 milligram')")
+	db.Exec("INSERT INTO records VALUES ('REC004', 'SQL', 'Jane Smith', 'Hydrochlorothiazide 25mg')")
+	db.Exec("INSERT INTO records VALUES ('REC005', 'Postgres', 'Bob Wilson', 'Metformin 500mg')")
+	db.Exec("INSERT INTO records VALUES ('REC006', 'Dicom', 'Bob Wilson', 'Glucophage 500 mg')")
+	db.Exec("INSERT INTO records VALUES ('REC007', 'Excel', 'Alice Brown', 'Lisinopril 10mg')")
+	db.Exec("INSERT INTO records VALUES ('REC008', 'Redis', 'Alice Brown', 'Prinivil 10 mg')")
+	db.Exec("INSERT INTO records VALUES ('REC009', 'Oracle', 'Charlie Davis', 'Atorvastatin 20mg')")
+	db.Exec("INSERT INTO records VALUES ('REC010', 'FHIR', 'Charlie Davis', 'Lipitor 20 mg')")
+	db.Exec("INSERT INTO records VALUES ('REC011', 'S3', 'Eve Miller', 'Amoxicillin 500mg')")
+	db.Exec("INSERT INTO records VALUES ('REC012', 'GCS', 'Eve Miller', 'Amoxil 500 mg')")
+	db.Exec("INSERT INTO records VALUES ('REC013', 'Local', 'Frank White', 'Ibuprofen 400mg')")
+	db.Exec("INSERT INTO records VALUES ('REC014', 'Cloud', 'Frank White', 'Advil 400 mg')")
+	db.Exec("INSERT INTO records VALUES ('REC015', 'Legacy', 'Grace Hopper', 'Warfarin 5mg TAB')")
+	db.Exec("INSERT INTO records VALUES ('REC016', 'Web', 'Grace Hopper', 'Warfarin 5 mg tablet')")
+	db.Exec("INSERT INTO records VALUES ('REC017', 'API', 'Alan Turing', 'Atorvastatin 40mg')")
+	db.Exec("INSERT INTO records VALUES ('REC018', 'App', 'Alan Turing', 'Atorvastaten 40 mg')")
+	db.Exec("INSERT INTO records VALUES ('REC019', 'CSV2', 'Ada Lovelace', 'Metoprolol 25mg')")
+	db.Exec("INSERT INTO records VALUES ('REC020', 'DB2', 'Ada Lovelace', 'Metoprolol Tartrate 25mg')")
+
+	sqlSource := source.NewSqlSource(db, "records")
+	records, err := sqlSource.FetchRecords()
+	if err != nil {
+		return nil, err
+	}
+	fmt.Printf("Fetched %d records via SQLSource.\n", len(records))
+	return records, nil
 }
