@@ -20,4 +20,5 @@ type SimilarityResult struct {
 	IsDuplicate bool    `json:"is_duplicate"`
 	Resolved    bool    `json:"resolved"`
 	Metadata    string  `json:"metadata,omitempty"` // Raw JSON metadata for images
+	PatientUnknown bool `json:"patient_unknown,omitempty"` // A record has no patient
 }

@@ -18,7 +18,7 @@ func synthRecords(n int) []types.Record {
 	for i := range records {
 		name := fmt.Sprintf("%s %s %s %05d",
 			drugs[rng.Intn(len(drugs))], doses[rng.Intn(len(doses))], forms[rng.Intn(len(forms))], rng.Intn(100000))
-		records[i] = types.Record{ID: fmt.Sprintf("R%04d", i), Attributes: map[string]string{"name": name}}
+		records[i] = types.Record{ID: fmt.Sprintf("R%04d", i), Attributes: map[string]string{"patient": "Jane Smith", "name": name}}
 	}
 	return records
 }
@@ -98,6 +98,34 @@ func TestMedicationPairs(t *testing.T) {
 		})
 		if (len(got) > 0) != tc.match {
 			t.Errorf("%q vs %q (patient %q): got %v, want match %t", tc.a, tc.b, tc.patientB, got, tc.match)
+		}
+	}
+}
+
+func TestRunMarksMatchesWithNoPatient(t *testing.T) {
+	record := func(id, patient string) types.Record {
+		return types.Record{ID: id, Attributes: map[string]string{"patient": patient, "name": "Metformin 500mg"}}
+	}
+	for _, missing := range []string{"", "  ", "N/A", "unknown"} {
+		got := map[[2]string]types.SimilarityResult{}
+		for _, r := range NewOrchestrator(Levenshtein{}, NewClinicalNormalizer(), 2).Run([]types.Record{
+			record("a", "Jane Smith"),
+			record("b", "jane smith"),
+			record("c", "John Doe"),
+			record("d", missing),
+			record("e", missing),
+		}) {
+			got[pairKey(r.RecordA, r.RecordB)] = r
+		}
+
+		if len(got) != 8 {
+			t.Errorf("%q: got %d matches, want 8: %v", missing, len(got), got)
+		}
+		for pair, r := range got {
+			known := pair == pairKey("a", "b")
+			if r.IsDuplicate != known || r.PatientUnknown == known {
+				t.Errorf("%q: %v has IsDuplicate %v and PatientUnknown %v", missing, pair, r.IsDuplicate, r.PatientUnknown)
+			}
 		}
 	}
 }

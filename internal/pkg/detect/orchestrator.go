@@ -63,9 +63,7 @@ func (o *Orchestrator) Run(records []types.Record) []types.SimilarityResult {
 	// Collect results
 	var finalResults []types.SimilarityResult
 	for res := range results {
-		if res.IsDuplicate {
-			finalResults = append(finalResults, res)
-		}
+		finalResults = append(finalResults, res)
 	}
 
 	return finalResults
@@ -78,12 +76,14 @@ func (o *Orchestrator) worker(records []types.Record, prepared []PreparedRecord,
 		score := prepared[a].Score(prepared[b], o.Measure)
 
 		if score > 0.8 {
+			unknown := prepared[a].PatientUnknown(prepared[b])
 			results <- types.SimilarityResult{
-				RecordA:     records[a].ID,
-				RecordB:     records[b].ID,
-				Score:       score,
-				Algorithm:   o.Measure.Name(),
-				IsDuplicate: true,
+				RecordA:        records[a].ID,
+				RecordB:        records[b].ID,
+				Score:          score,
+				Algorithm:      o.Measure.Name(),
+				IsDuplicate:    !unknown,
+				PatientUnknown: unknown,
 			}
 		}
 	}
