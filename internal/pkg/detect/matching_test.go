@@ -83,3 +83,14 @@ func TestScoreKeepsNamesWhenDosesAreWrittenAlike(t *testing.T) {
 		t.Errorf("Score = %v, want %v from the normalized names", got, want)
 	}
 }
+
+func TestScoreSkipsBlankNames(t *testing.T) {
+	missing := Prepare(types.Record{}, NewClinicalNormalizer())
+	for _, measure := range []SimilarityMeasure{Levenshtein{}, NewMinHash(128, 3)} {
+		for _, name := range []string{"", "  \t", "aspirin"} {
+			if got := missing.Score(prepared(name), measure); got != 0 {
+				t.Errorf("%s: missing name vs %q scored %v, want 0", measure.Name(), name, got)
+			}
+		}
+	}
+}
