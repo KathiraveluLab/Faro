@@ -117,6 +117,7 @@ func TestJSONHandlersContentTypeAndPayload(t *testing.T) {
 	_ = store.PutRecord(types.Record{ID: "REC002"})
 	_ = store.PutDuplicate(types.SimilarityResult{RecordA: "REC001", RecordB: "REC002", Score: 0.9, IsDuplicate: true})
 	_ = store.PutDuplicate(types.SimilarityResult{RecordA: "REC003", RecordB: "REC004", Score: 0.95, IsDuplicate: true, Resolved: true})
+	_ = store.PutDuplicate(types.SimilarityResult{RecordA: "REC001", RecordB: "REC005", Score: 1, PatientUnknown: true})
 
 	srv := NewServer(store)
 
@@ -134,7 +135,7 @@ func TestJSONHandlersContentTypeAndPayload(t *testing.T) {
 		if err := json.Unmarshal(rec.Body.Bytes(), &stats); err != nil {
 			t.Fatalf("unmarshal stats: %v", err)
 		}
-		if stats["total_records"] != 2 || stats["duplicates"] != 1 || stats["resolved"] != 1 {
+		if stats["total_records"] != 2 || stats["duplicates"] != 1 || stats["resolved"] != 1 || stats["patient_unknown"] != 1 {
 			t.Fatalf("unexpected stats: %+v", stats)
 		}
 	})
@@ -153,8 +154,8 @@ func TestJSONHandlersContentTypeAndPayload(t *testing.T) {
 		if err := json.Unmarshal(rec.Body.Bytes(), &dups); err != nil {
 			t.Fatalf("unmarshal duplicates: %v", err)
 		}
-		if len(dups) != 2 {
-			t.Fatalf("len(dups) = %d, want 2", len(dups))
+		if len(dups) != 3 {
+			t.Fatalf("len(dups) = %d, want 3", len(dups))
 		}
 	})
 

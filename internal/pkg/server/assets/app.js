@@ -2,6 +2,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const discoveryBody = document.getElementById('discovery-body');
     const statScanned = document.getElementById('stat-scanned');
     const statDuplicates = document.getElementById('stat-duplicates');
+    const statUnknown = document.getElementById('stat-unknown');
     const statResolved = document.getElementById('stat-resolved');
 
     // 1. WebSocket Setup
@@ -89,6 +90,7 @@ document.addEventListener('DOMContentLoaded', () => {
             }
             statScanned.textContent = data.total_records;
             statDuplicates.textContent = data.duplicates;
+            statUnknown.textContent = data.patient_unknown;
             statResolved.textContent = data.resolved;
         } catch (err) {
             console.error('Failed to fetch stats:', err);
@@ -110,6 +112,9 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function addDiscoveryRow(res) {
+        if (res.patient_unknown) {
+            return false;
+        }
         const key = [res.record_a, res.record_b].sort().join('\n');
         const shown = shownPairs.get(key);
         if (shown) {
