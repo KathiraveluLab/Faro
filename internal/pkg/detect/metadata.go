@@ -14,7 +14,7 @@ func (d MetadataDetector) CompareStudies(a, b types.MedicalImageMetadata) []type
 
 	for _, studyA := range a.Studies {
 		for _, studyB := range b.Studies {
-			if studyA.StudyInstanceUID == studyB.StudyInstanceUID {
+			if studyA.StudyInstanceUID != "" && studyA.StudyInstanceUID == studyB.StudyInstanceUID {
 				// We found a duplicate study! 
 				// Now let's calculate the overlap at the series level.
 				overlap := calculateSeriesOverlap(studyA.Series, studyB.Series)
@@ -42,12 +42,18 @@ func calculateSeriesOverlap(seriesA, seriesB []types.SeriesLevel) float64 {
 
 	setA := make(map[string]struct{}, len(seriesA))
 	for _, s := range seriesA {
+		if s.SeriesInstanceUID == "" {
+			continue
+		}
 		setA[s.SeriesInstanceUID] = struct{}{}
 	}
 
 	setB := make(map[string]struct{}, len(seriesB))
 	matchCount := 0
 	for _, s := range seriesB {
+		if s.SeriesInstanceUID == "" {
+			continue
+		}
 		if _, seen := setB[s.SeriesInstanceUID]; seen {
 			continue
 		}
@@ -58,5 +64,8 @@ func calculateSeriesOverlap(seriesA, seriesB []types.SeriesLevel) float64 {
 	}
 
 	totalUnique := len(setA) + len(setB) - matchCount
+	if totalUnique == 0 {
+		return 0.0
+	}
 	return float64(matchCount) / float64(totalUnique)
 }
