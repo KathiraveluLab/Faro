@@ -272,3 +272,18 @@ func TestScoreSkipsBlankNames(t *testing.T) {
 		}
 	}
 }
+
+func TestScoreSkipsPlaceholderNames(t *testing.T) {
+	for _, measure := range []SimilarityMeasure{Levenshtein{}, NewMinHash(128, 3)} {
+		for _, name := range []string{"N/A", " n/a "} {
+			a := prepared(name)
+			if got := a.Score(a, measure); got != 0 {
+				t.Errorf("%s: %q scored %v, want 0", measure.Name(), name, got)
+			}
+		}
+		valid := prepared("N/A 10 mg")
+		if got := valid.Score(valid, measure); got != 1 {
+			t.Errorf("%s: non-placeholder scored %v, want 1", measure.Name(), got)
+		}
+	}
+}

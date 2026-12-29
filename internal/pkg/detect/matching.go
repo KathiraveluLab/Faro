@@ -90,7 +90,11 @@ type PreparedRecord struct {
 
 // Prepare extracts comparison fields once per record.
 func Prepare(r types.Record, norm Normalizer) PreparedRecord {
-	name := norm.Normalize(r.Attributes["name"])
+	rawName := r.Attributes["name"]
+	if strings.EqualFold(strings.TrimSpace(rawName), "N/A") {
+		rawName = ""
+	}
+	name := norm.Normalize(rawName)
 	doses := findDoses(name)
 	return PreparedRecord{
 		name:          name,
