@@ -71,6 +71,23 @@ func BenchmarkOrchestratorRun(b *testing.B) {
 	}
 }
 
+func TestRunWithNonPositiveWorkers(t *testing.T) {
+	records := []types.Record{
+		{ID: "a", Attributes: map[string]string{"name": "ASA 81mg"}},
+		{ID: "b", Attributes: map[string]string{"name": "Aspirin 81 mg"}},
+		{ID: "c", Attributes: map[string]string{"name": "Aspirin 81 mg"}},
+		{ID: "d", Attributes: map[string]string{"name": "Aspirin 81 mg"}},
+		{ID: "e", Attributes: map[string]string{"name": "Aspirin 81 mg"}},
+		{ID: "f", Attributes: map[string]string{"name": "Aspirin 81 mg"}},
+	}
+	for _, workers := range []int{0, -1} {
+		o := NewOrchestrator(Levenshtein{}, NewClinicalNormalizer(), workers)
+		if got := o.Run(records); len(got) != 15 {
+			t.Errorf("workers=%d: got %d matches, want 15", workers, len(got))
+		}
+	}
+}
+
 func TestMedicationPairs(t *testing.T) {
 	o := NewOrchestrator(Levenshtein{}, NewClinicalNormalizer(), 2)
 	for _, tc := range []struct {
@@ -96,23 +113,6 @@ func TestMedicationPairs(t *testing.T) {
 		})
 		if (len(got) > 0) != tc.match {
 			t.Errorf("%q vs %q (patient %q): got %v, want match %t", tc.a, tc.b, tc.patientB, got, tc.match)
-		}
-	}
-}
-
-func TestRunWithNonPositiveWorkers(t *testing.T) {
-	records := []types.Record{
-		{ID: "a", Attributes: map[string]string{"name": "ASA 81mg"}},
-		{ID: "b", Attributes: map[string]string{"name": "Aspirin 81 mg"}},
-		{ID: "c", Attributes: map[string]string{"name": "Aspirin 81 mg"}},
-		{ID: "d", Attributes: map[string]string{"name": "Aspirin 81 mg"}},
-		{ID: "e", Attributes: map[string]string{"name": "Aspirin 81 mg"}},
-		{ID: "f", Attributes: map[string]string{"name": "Aspirin 81 mg"}},
-	}
-	for _, workers := range []int{0, -1} {
-		o := NewOrchestrator(Levenshtein{}, NewClinicalNormalizer(), workers)
-		if got := o.Run(records); len(got) != 15 {
-			t.Errorf("workers=%d: got %d matches, want 15", workers, len(got))
 		}
 	}
 }
