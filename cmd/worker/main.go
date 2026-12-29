@@ -95,12 +95,14 @@ func run(ctx context.Context, natsURL string, opts ...nats.Option) error {
 				score := a.Score(b, measure)
 
 				if score > 0.8 {
+					unknown := a.PatientUnknown(b)
 					result := types.SimilarityResult{
-						RecordA:     job.RecordA.ID,
-						RecordB:     job.RecordB.ID,
-						Score:       score,
-						Algorithm:   measure.Name(),
-						IsDuplicate: true,
+						RecordA:        job.RecordA.ID,
+						RecordB:        job.RecordB.ID,
+						Score:          score,
+						Algorithm:      measure.Name(),
+						IsDuplicate:    !unknown,
+						PatientUnknown: unknown,
 					}
 					data, _ := json.Marshal(result)
 					if _, err := js.Publish(detect.ResultSubject, data); err != nil {
@@ -108,7 +110,9 @@ func run(ctx context.Context, natsURL string, opts ...nats.Option) error {
 						msg.NakWithDelay(retryDelay(msg))
 						continue
 					}
-					fmt.Printf("Duplicate Found: %s <-> %s (%.2f)\n", job.RecordA.ID, job.RecordB.ID, score)
+					if !unknown {
+						fmt.Printf("Duplicate Found: %s <-> %s (%.2f)\n", job.RecordA.ID, job.RecordB.ID, score)
+					}
 				}
 
 				// Acknowledge the message

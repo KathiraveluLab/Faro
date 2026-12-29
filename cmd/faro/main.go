@@ -60,12 +60,20 @@ func main() {
 	orchestrator := detect.NewOrchestrator(measure, normalizer, 4)
 	
 	finalResults := orchestrator.Run(records)
+	unknown := 0
 	for _, res := range finalResults {
-		fmt.Printf("Duplicate Found! [%s <-> %s] Similarity: %.2f%%\n", res.RecordA, res.RecordB, res.Score*100)
 		// Save to store
 		store.PutDuplicate(res)
+		if res.PatientUnknown {
+			unknown++
+			continue
+		}
+		fmt.Printf("Duplicate Found! [%s <-> %s] Similarity: %.2f%%\n", res.RecordA, res.RecordB, res.Score*100)
 		// Broadcast to Dashboard via WebSocket
 		srv.BroadcastDiscovery(res)
+	}
+	if unknown > 0 {
+		fmt.Printf("%d more pairs match, but have a record with no patient. The export lists them as \"Patient unknown\".\n", unknown)
 	}
 
 	// 5. Hierarchical Metadata (Phase 2), on demo studies: CSV files hold no imaging metadata
@@ -99,8 +107,11 @@ func main() {
 		defer natsOrch.Close()
 		// Subscribe before publishing jobs: DeliverNew skips results sent earlier.
 		err = natsOrch.SubscribeResults(func(res types.SimilarityResult) {
-			fmt.Printf("Worker result! [%s <-> %s] Similarity: %.2f%%\n", res.RecordA, res.RecordB, res.Score*100)
 			store.PutDuplicate(res)
+			if res.PatientUnknown {
+				return
+			}
+			fmt.Printf("Worker result! [%s <-> %s] Similarity: %.2f%%\n", res.RecordA, res.RecordB, res.Score*100)
 			srv.BroadcastDiscovery(res)
 		})
 		if err != nil {

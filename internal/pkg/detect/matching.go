@@ -101,12 +101,21 @@ func Prepare(r types.Record, norm Normalizer) PreparedRecord {
 	}
 	name := norm.Normalize(rawName)
 	doses := findDoses(name)
+	patient := strings.ToLower(strings.TrimSpace(r.Attributes["patient"]))
+	if patient == "n/a" || patient == "unknown" {
+		patient = ""
+	}
 	return PreparedRecord{
 		name:          name,
-		patient:       strings.ToLower(strings.TrimSpace(r.Attributes["patient"])),
+		patient:       patient,
 		canonicalName: rewriteDoses(name, doses, doses),
 		doses:         doses,
 	}
+}
+
+// PatientUnknown reports whether a or b has no patient.
+func (a PreparedRecord) PatientUnknown(b PreparedRecord) bool {
+	return a.patient == "" || b.patient == ""
 }
 
 func (a PreparedRecord) Score(b PreparedRecord, measure SimilarityMeasure) float64 {

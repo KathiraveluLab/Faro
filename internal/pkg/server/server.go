@@ -145,19 +145,23 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var potential, resolved int
+	var potential, resolved, unknown int
 	for _, d := range dups {
-		if d.Resolved {
+		switch {
+		case d.Resolved:
 			resolved++
-		} else {
+		case d.PatientUnknown:
+			unknown++
+		default:
 			potential++
 		}
 	}
 
 	writeJSON(w, map[string]interface{}{
-		"total_records": len(records),
-		"duplicates":    potential,
-		"resolved":      resolved,
+		"total_records":   len(records),
+		"duplicates":      potential,
+		"patient_unknown": unknown,
+		"resolved":        resolved,
 	})
 }
 
@@ -240,6 +244,8 @@ func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
 		status := "Potential"
 		if d.Resolved {
 			status = "Resolved"
+		} else if d.PatientUnknown {
+			status = "Patient unknown"
 		}
 		writer.Write([]string{csvSafe(d.RecordA), csvSafe(d.RecordB), fmt.Sprintf("%.2f%%", d.Score*100), csvSafe(d.Algorithm), status, csvSafe(d.Metadata)})
 	}

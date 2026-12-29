@@ -17,6 +17,7 @@ func TestExportUsesStoredDuplicates(t *testing.T) {
 	store := storage.NewMemoryStore()
 	store.PutDuplicate(types.SimilarityResult{RecordA: "A1", RecordB: "A2", Score: 0.875, Algorithm: "Levenshtein", IsDuplicate: true, Metadata: `{"modality":"CT"}`})
 	store.PutDuplicate(types.SimilarityResult{RecordA: "B1", RecordB: "B2", Score: 1, Algorithm: "Levenshtein", IsDuplicate: true, Resolved: true})
+	store.PutDuplicate(types.SimilarityResult{RecordA: "C1", RecordB: "C2", Score: 1, Algorithm: "Levenshtein", PatientUnknown: true})
 
 	rec := httptest.NewRecorder()
 	NewServer(store).handleExport(rec, httptest.NewRequest(http.MethodGet, "/api/export", nil))
@@ -43,6 +44,7 @@ func TestExportUsesStoredDuplicates(t *testing.T) {
 	want := [][]string{
 		{"A1", "A2", "87.50%", "Levenshtein", "Potential", `{"modality":"CT"}`},
 		{"B1", "B2", "100.00%", "Levenshtein", "Resolved", ""},
+		{"C1", "C2", "100.00%", "Levenshtein", "Patient unknown", ""},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("rows = %q, want %q", got, want)
