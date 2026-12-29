@@ -82,7 +82,7 @@ func (s *BadgerStore) PutDuplicate(result types.SimilarityResult) error {
 		if err != nil && !errors.Is(err, badger.ErrKeyNotFound) {
 			return err
 		}
-		result.Resolved = result.Resolved || resolvedBefore(old, result)
+		result.Resolved = result.Resolved || old.Resolved
 		data, err := json.Marshal(result)
 		if err != nil {
 			return err

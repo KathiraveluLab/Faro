@@ -94,7 +94,7 @@ func TestPutDuplicateKeepsResolvedConcurrently(t *testing.T) {
 	}
 }
 
-// IDs may contain ":", so these two pairs share the key "a:b:c".
+// IDs may contain ":", but these two pairs must not share a key.
 func TestPutDuplicateResolvedStaysOnItsPair(t *testing.T) {
 	for name, store := range newTestStores(t) {
 		t.Run(name, func(t *testing.T) {
