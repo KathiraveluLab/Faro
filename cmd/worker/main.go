@@ -79,6 +79,12 @@ func run(ctx context.Context, natsURL string, opts ...nats.Option) error {
 					case <-time.After(retryWait):
 					}
 				}
+				if errors.Is(err, nats.ErrNoResponders) {
+					// NATS lost its data, so the stream and the consumer must be created again.
+					if newSub, err := subscribeJobs(ctx, js); err == nil {
+						sub = newSub
+					}
+				}
 				continue
 			}
 

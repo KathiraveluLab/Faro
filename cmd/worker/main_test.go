@@ -318,3 +318,21 @@ func TestRunResumesAfterNATSRestart(t *testing.T) {
 	default:
 	}
 }
+
+func TestRunRecoversWhenNATSLosesItsData(t *testing.T) {
+	port := freePort(t)
+	s := startNATS(t, port, t.TempDir())
+	errc := startWorker(t, natsURL(port), nats.ReconnectWait(100*time.Millisecond))
+	expectDuplicate(t, natsURL(port), "REC001", "REC002")
+
+	s.Shutdown()
+	time.Sleep(time.Second)
+	startNATS(t, port, t.TempDir())
+
+	expectDuplicate(t, natsURL(port), "REC003", "REC004")
+	select {
+	case err := <-errc:
+		t.Fatalf("run returned after the data loss: %v", err)
+	default:
+	}
+}
