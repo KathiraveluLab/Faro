@@ -285,6 +285,36 @@ func TestNewNatsOrchestratorUpgradesOldStream(t *testing.T) {
 	}
 }
 
+func TestNewNatsOrchestratorKeepsCustomResultStream(t *testing.T) {
+	url := runJetStream(t)
+	nc, err := nats.Connect(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer nc.Close()
+	js, err := nc.JetStream()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = js.AddStream(&nats.StreamConfig{Name: StreamName, Subjects: []string{ResultSubject, "faro.audit"}, MaxMsgs: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	o, err := NewNatsOrchestrator(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer o.Close()
+	info, err := js.StreamInfo(StreamName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := info.Config; len(c.Subjects) != 2 || c.MaxMsgs != 100 {
+		t.Errorf("stream now has subjects %v and MaxMsgs %d, want it unchanged", c.Subjects, c.MaxMsgs)
+	}
+}
+
 func TestNatsOrchestratorNilAndClosedGuards(t *testing.T) {
 	var nilOrch *NatsOrchestrator
 	if err := nilOrch.PublishJobs([]types.Record{{ID: "A"}, {ID: "B"}}); err == nil {

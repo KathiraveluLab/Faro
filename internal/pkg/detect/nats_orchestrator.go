@@ -76,7 +76,15 @@ func EnsureStream(js nats.JetStreamContext) error {
 
 // removeJobsFromResults updates a FARO stream from an older version, which held jobs as
 // well as results. Its old jobs are dropped: the master queues every pair when it starts.
+// A FARO stream that doesn't cover jobs is left as it is.
 func removeJobsFromResults(js nats.JetStreamContext) error {
+	name, err := js.StreamNameBySubject(JobSubject)
+	if err != nil && !errors.Is(err, nats.ErrNoMatchingStream) {
+		return err
+	}
+	if name != StreamName {
+		return nil
+	}
 	if err := js.PurgeStream(StreamName, &nats.StreamPurgeRequest{Subject: JobSubject}); err != nil {
 		return err
 	}
