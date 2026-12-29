@@ -88,6 +88,53 @@ func TestSqlSourceFetchRecords(t *testing.T) {
 	}
 }
 
+func TestSqlSourceFetchRecordsNullColumns(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+
+	if _, err := db.Exec("CREATE TABLE records (id TEXT, source TEXT, patient_name TEXT, record_text TEXT)"); err != nil {
+		t.Fatalf("create table: %v", err)
+	}
+	if _, err := db.Exec(`INSERT INTO records VALUES
+		('REC001', 'MySQL', 'John Doe', 'ASA 81mg'),
+		('REC002', NULL, 'John Doe', 'Aspirin 81 mg'),
+		('REC003', 'CSV', NULL, 'Metformin 500mg'),
+		('REC004', 'CSV', 'Jane Smith', NULL)`); err != nil {
+		t.Fatalf("insert rows: %v", err)
+	}
+
+	src := NewSqlSource(db, "records")
+	got, err := src.FetchRecords()
+	if err != nil {
+		t.Fatalf("FetchRecords() error = %v", err)
+	}
+	want := [][4]string{
+		{"REC001", "MySQL", "John Doe", "ASA 81mg"},
+		{"REC002", "", "John Doe", "Aspirin 81 mg"},
+		{"REC003", "CSV", "", "Metformin 500mg"},
+		{"REC004", "CSV", "Jane Smith", ""},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("len(FetchRecords()) = %d, want %d", len(got), len(want))
+	}
+	for i, r := range got {
+		if row := [4]string{r.ID, r.Source, r.Attributes["patient"], r.Attributes["name"]}; row != want[i] {
+			t.Errorf("record %d = %q, want %q", i, row, want[i])
+		}
+	}
+
+	if _, err := db.Exec("INSERT INTO records VALUES (NULL, 'CSV', 'Jane Smith', 'ASA 81mg')"); err != nil {
+		t.Fatalf("insert row: %v", err)
+	}
+	if _, err := src.FetchRecords(); err == nil {
+		t.Error("expected an error for a NULL id, got nil")
+	}
+}
+
 func TestSqlSourceFetchRecordsEmptyTable(t *testing.T) {
 	db, err := sql.Open("sqlite", ":memory:")
 	if err != nil {
