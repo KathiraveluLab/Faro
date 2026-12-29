@@ -77,8 +77,8 @@ func expectDuplicate(t *testing.T, url, idA, idB string) {
 		t.Fatal(err)
 	}
 	records := []types.Record{
-		{ID: idA, Attributes: map[string]string{"name": "ASA 81mg"}},
-		{ID: idB, Attributes: map[string]string{"name": "Aspirin 81 mg"}},
+		{ID: idA, Attributes: map[string]string{"patient": "Jane Smith", "name": "ASA 81mg"}},
+		{ID: idB, Attributes: map[string]string{"patient": "Jane Smith", "name": "Aspirin 81 mg"}},
 	}
 	if err := o.PublishJobs(records); err != nil {
 		t.Fatal(err)
@@ -104,6 +104,35 @@ func TestRunProcessesJobs(t *testing.T) {
 	case err := <-errc:
 		t.Fatalf("run returned early: %v", err)
 	default:
+	}
+}
+
+func TestRunMarksMatchWithNoPatient(t *testing.T) {
+	s := startNATS(t, -1, t.TempDir())
+	o, err := detect.NewNatsOrchestrator(s.ClientURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer o.Close()
+	got := make(chan types.SimilarityResult, 10)
+	if err := o.SubscribeResults(func(res types.SimilarityResult) { got <- res }); err != nil {
+		t.Fatal(err)
+	}
+	if err := o.PublishJobs([]types.Record{
+		{ID: "REC001", Attributes: map[string]string{"patient": "Jane Smith", "name": "ASA 81mg"}},
+		{ID: "REC002", Attributes: map[string]string{"name": "Aspirin 81 mg"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	startWorker(t, s.ClientURL())
+
+	select {
+	case res := <-got:
+		if res.IsDuplicate || !res.PatientUnknown {
+			t.Fatalf("got result %+v, want PatientUnknown and no duplicate", res)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("worker never reported the match")
 	}
 }
 
@@ -139,8 +168,8 @@ func TestRunRetriesRejectedResult(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := o.PublishJobs([]types.Record{
-		{ID: "REC001", Attributes: map[string]string{"name": "ASA 81mg"}},
-		{ID: "REC002", Attributes: map[string]string{"name": "Aspirin 81 mg"}},
+		{ID: "REC001", Attributes: map[string]string{"patient": "Jane Smith", "name": "ASA 81mg"}},
+		{ID: "REC002", Attributes: map[string]string{"patient": "Jane Smith", "name": "Aspirin 81 mg"}},
 	}); err != nil {
 		t.Fatal(err)
 	}
