@@ -104,11 +104,15 @@ func TestRunWithNonPositiveWorkers(t *testing.T) {
 	records := []types.Record{
 		{ID: "a", Attributes: map[string]string{"name": "ASA 81mg"}},
 		{ID: "b", Attributes: map[string]string{"name": "Aspirin 81 mg"}},
+		{ID: "c", Attributes: map[string]string{"name": "Aspirin 81 mg"}},
+		{ID: "d", Attributes: map[string]string{"name": "Aspirin 81 mg"}},
+		{ID: "e", Attributes: map[string]string{"name": "Aspirin 81 mg"}},
+		{ID: "f", Attributes: map[string]string{"name": "Aspirin 81 mg"}},
 	}
 	for _, workers := range []int{0, -1} {
 		o := NewOrchestrator(Levenshtein{}, NewClinicalNormalizer(), workers)
-		if got := o.Run(records); len(got) != 1 {
-			t.Errorf("workers=%d: got %d matches, want 1", workers, len(got))
+		if got := o.Run(records); len(got) != 15 {
+			t.Errorf("workers=%d: got %d matches, want 15", workers, len(got))
 		}
 	}
 }
