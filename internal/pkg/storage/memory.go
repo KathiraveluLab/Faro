@@ -3,6 +3,7 @@ package storage
 import (
 	"faro/internal/pkg/types"
 	"fmt"
+	"maps"
 	"sync"
 )
 
@@ -26,6 +27,7 @@ func (m *MemoryStore) PutRecord(record types.Record) error {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	record.Attributes = maps.Clone(record.Attributes)
 	m.records[record.ID] = record
 	return nil
 }
@@ -40,6 +42,7 @@ func (m *MemoryStore) GetRecord(id string) (types.Record, error) {
 	if !ok {
 		return types.Record{}, fmt.Errorf("%w: %s", ErrRecordNotFound, id)
 	}
+	record.Attributes = maps.Clone(record.Attributes)
 	return record, nil
 }
 
@@ -60,6 +63,7 @@ func (m *MemoryStore) ListRecords() ([]types.Record, error) {
 	defer m.mu.RUnlock()
 	records := make([]types.Record, 0, len(m.records))
 	for _, r := range m.records {
+		r.Attributes = maps.Clone(r.Attributes)
 		records = append(records, r)
 	}
 	return records, nil
