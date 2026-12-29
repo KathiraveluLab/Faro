@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"faro/internal/pkg/types"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"time"
@@ -55,20 +56,20 @@ func (s *TciaSource) FetchMetadata(patientID string) (types.MedicalImageMetadata
 	return result, nil
 }
 
-func (s *TciaSource) getStudies(patientID string) ([]types.StudyLevel, error) {
+func (s *TciaSource) get(name, key, value string, out any) error {
 	base, err := url.Parse(s.BaseURL)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	endpoint := base.JoinPath("getPatientStudy")
+	endpoint := base.JoinPath(name)
 	q := endpoint.Query()
-	q.Set("PatientID", patientID)
+	q.Set(key, value)
 	q.Set("format", "json")
 	endpoint.RawQuery = q.Encode()
 
 	req, err := http.NewRequest(http.MethodGet, endpoint.String(), nil)
 	if err != nil {
-		return nil, err
+		return err
 	}
 
 	if s.APIKey != "" {
@@ -77,32 +78,67 @@ func (s *TciaSource) getStudies(patientID string) ([]types.StudyLevel, error) {
 
 	resp, err := s.httpClient().Do(req)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("TCIA API returned status %d", resp.StatusCode)
+		return fmt.Errorf("TCIA API returned status %d", resp.StatusCode)
 	}
 
+	if err := json.NewDecoder(resp.Body).Decode(out); err != nil && err != io.EOF {
+		return err
+	}
+	return nil
+}
+
+func (s *TciaSource) getStudies(patientID string) ([]types.StudyLevel, error) {
 	var tciaStudies []struct {
 		StudyInstanceUID string `json:"StudyInstanceUID"`
 		StudyDate        string `json:"StudyDate"`
 		StudyDescription string `json:"StudyDescription"`
 	}
 
-	if err := json.NewDecoder(resp.Body).Decode(&tciaStudies); err != nil {
+	if err := s.get("getPatientStudy", "PatientID", patientID, &tciaStudies); err != nil {
 		return nil, err
 	}
 
 	var studies []types.StudyLevel
 	for _, ts := range tciaStudies {
+		series, err := s.getSeries(ts.StudyInstanceUID)
+		if err != nil {
+			return nil, err
+		}
 		studies = append(studies, types.StudyLevel{
 			StudyInstanceUID: ts.StudyInstanceUID,
 			StudyDate:        ts.StudyDate,
 			StudyDescription: ts.StudyDescription,
+			Series:           series,
 		})
 	}
 
 	return studies, nil
+}
+
+func (s *TciaSource) getSeries(studyUID string) ([]types.SeriesLevel, error) {
+	var tciaSeries []struct {
+		SeriesInstanceUID string `json:"SeriesInstanceUID"`
+		SeriesDescription string `json:"SeriesDescription"`
+		Modality          string `json:"Modality"`
+	}
+
+	if err := s.get("getSeries", "StudyInstanceUID", studyUID, &tciaSeries); err != nil {
+		return nil, err
+	}
+
+	var series []types.SeriesLevel
+	for _, ts := range tciaSeries {
+		series = append(series, types.SeriesLevel{
+			SeriesInstanceUID: ts.SeriesInstanceUID,
+			SeriesDescription: ts.SeriesDescription,
+			Modality:          ts.Modality,
+		})
+	}
+
+	return series, nil
 }
