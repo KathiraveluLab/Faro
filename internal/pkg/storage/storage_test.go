@@ -215,3 +215,41 @@ func TestStoreValidation(t *testing.T) {
 		})
 	}
 }
+
+func TestPutDuplicateKeepsDifferentPairsApart(t *testing.T) {
+	tests := []struct {
+		name  string
+		pairs [][2]string
+	}{
+		{"colon in IDs", [][2]string{{"A", "B:C"}, {"A:B", "C"}}},
+		{"backslash before separator", [][2]string{{`A\`, "B:C"}, {`A:B\`, "C"}}},
+	}
+
+	for _, tc := range tests {
+		badgerStore, err := NewBadgerStore(t.TempDir())
+		if err != nil {
+			t.Fatalf("NewBadgerStore: %v", err)
+		}
+		defer badgerStore.Close()
+
+		for storeName, store := range map[string]Store{"MemoryStore": NewMemoryStore(), "BadgerStore": badgerStore} {
+			t.Run(storeName+"/"+tc.name, func(t *testing.T) {
+				for _, p := range tc.pairs {
+					for _, res := range []types.SimilarityResult{{RecordA: p[0], RecordB: p[1]}, {RecordA: p[1], RecordB: p[0]}} {
+						if err := store.PutDuplicate(res); err != nil {
+							t.Fatalf("PutDuplicate: %v", err)
+						}
+					}
+				}
+
+				dups, err := store.GetDuplicates()
+				if err != nil {
+					t.Fatalf("GetDuplicates: %v", err)
+				}
+				if len(dups) != len(tc.pairs) {
+					t.Fatalf("expected %d pairs, got %d: %+v", len(tc.pairs), len(dups), dups)
+				}
+			})
+		}
+	}
+}

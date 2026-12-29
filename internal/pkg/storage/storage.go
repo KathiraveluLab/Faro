@@ -3,6 +3,7 @@ package storage
 import (
 	"errors"
 	"faro/internal/pkg/types"
+	"strings"
 )
 
 var (
@@ -29,18 +30,12 @@ type Store interface {
 	Close() error
 }
 
+var keyEscaper = strings.NewReplacer(`\`, `\\`, ":", `\:`)
+
 // duplicateKey returns a canonical key for an unordered record ID pair.
 func duplicateKey(a, b string) string {
 	if a > b {
 		a, b = b, a
 	}
-	return a + ":" + b
-}
-
-// resolvedBefore reports whether old is the same pair as result and was
-// resolved. IDs can contain ":", so two different pairs can share a key.
-func resolvedBefore(old, result types.SimilarityResult) bool {
-	samePair := old.RecordA == result.RecordA && old.RecordB == result.RecordB ||
-		old.RecordA == result.RecordB && old.RecordB == result.RecordA
-	return old.Resolved && samePair
+	return keyEscaper.Replace(a) + ":" + keyEscaper.Replace(b)
 }
