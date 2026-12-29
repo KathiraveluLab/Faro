@@ -223,3 +223,32 @@ func TestNewNatsOrchestratorExistingSubjects(t *testing.T) {
 		})
 	}
 }
+
+func TestNatsOrchestratorNilAndClosedGuards(t *testing.T) {
+	var nilOrch *NatsOrchestrator
+	if err := nilOrch.PublishJobs([]types.Record{{ID: "A"}, {ID: "B"}}); err == nil {
+		t.Fatal("expected error from nil PublishJobs, got nil")
+	}
+	if err := nilOrch.SubscribeResults(func(types.SimilarityResult) {}); err == nil {
+		t.Fatal("expected error from nil SubscribeResults, got nil")
+	}
+
+	url := runJetStream(t)
+	o, err := NewNatsOrchestrator(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer o.Close()
+
+	if err := o.SubscribeResults(nil); err == nil {
+		t.Fatal("expected error from SubscribeResults(nil), got nil")
+	}
+
+	o.Close()
+	if err := o.SubscribeResults(func(types.SimilarityResult) {}); err == nil {
+		t.Fatal("expected error from SubscribeResults after Close, got nil")
+	}
+	if err := o.PublishJobs([]types.Record{{ID: "A"}, {ID: "B"}}); err == nil {
+		t.Fatal("expected error from PublishJobs after Close, got nil")
+	}
+}
