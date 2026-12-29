@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"faro/internal/pkg/storage"
 	"faro/internal/pkg/types"
 	"net/http"
 	"net/http/httptest"
@@ -131,5 +132,37 @@ func TestHubBroadcastRemovesDisconnectedClient(t *testing.T) {
 	}
 	if got := readDiscovery(t, newConn); got.RecordA != msg.RecordA {
 		t.Fatalf("new client got unexpected payload: %+v", got)
+	}
+}
+
+func TestBroadcastDiscoveryWithoutHubDoesNotBlock(t *testing.T) {
+	srv := NewServer(storage.NewMemoryStore())
+	done := make(chan struct{})
+	go func() {
+		srv.BroadcastDiscovery(types.SimilarityResult{RecordA: "A", RecordB: "B", Score: 0.9, IsDuplicate: true})
+		close(done)
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("BroadcastDiscovery blocked when Hub.Run was not started")
+	}
+
+	srv.Hub.Stop()
+	srv.Hub.Stop() // idempotent
+}
+
+func TestServerHandlerMultipleInstances(t *testing.T) {
+	s1 := NewServer(storage.NewMemoryStore())
+	s2 := NewServer(storage.NewMemoryStore())
+
+	for i, h := range []http.Handler{s1.Handler(), s2.Handler()} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/api/stats", nil)
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("server %d /api/stats status = %d, want 200", i+1, rec.Code)
+		}
 	}
 }
