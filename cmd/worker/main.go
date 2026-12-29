@@ -103,7 +103,11 @@ func run(ctx context.Context, natsURL string, opts ...nats.Option) error {
 						IsDuplicate: true,
 					}
 					data, _ := json.Marshal(result)
-					nc.Publish(detect.ResultSubject, data)
+					if _, err := js.Publish(detect.ResultSubject, data); err != nil {
+						fmt.Printf("Publishing result failed: %v\n", err)
+						msg.NakWithDelay(retryDelay(msg))
+						continue
+					}
 					fmt.Printf("Duplicate Found: %s <-> %s (%.2f)\n", job.RecordA.ID, job.RecordB.ID, score)
 				}
 
@@ -116,6 +120,18 @@ func run(ctx context.Context, natsURL string, opts ...nats.Option) error {
 
 // retryWait is how long the worker waits before retrying a NATS call that failed.
 const retryWait = time.Second
+
+// maxRetryWait caps the wait between tries of a job whose result can't be stored.
+const maxRetryWait = 30 * time.Second
+
+// retryDelay doubles the wait on each delivery, so jobs that keep failing don't hold up the rest.
+func retryDelay(msg *nats.Msg) time.Duration {
+	meta, err := msg.Metadata()
+	if err != nil {
+		return retryWait
+	}
+	return min(retryWait<<min(meta.NumDelivered-1, 5), maxRetryWait)
+}
 
 // subscribeJobs creates the pull subscriber for comparison jobs, retrying until
 // NATS answers, ctx is cancelled or the connection is closed.
