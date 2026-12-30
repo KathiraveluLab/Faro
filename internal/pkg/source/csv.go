@@ -51,6 +51,9 @@ func NewCsvSources(paths []string) ([]*CsvSource, error) {
 		if err != nil {
 			return nil, err
 		}
+		if info.IsDir() {
+			return nil, fmt.Errorf("%s is a directory", path)
+		}
 		// Scanning a file against itself would report every record in it.
 		for j, other := range files {
 			if os.SameFile(info, other) {
@@ -75,6 +78,12 @@ func NewCsvSources(paths []string) ([]*CsvSource, error) {
 // FetchRecords reads the whole file. It returns an error naming the line for a
 // row it cannot use, rather than scanning a part of the file.
 func (s *CsvSource) FetchRecords() ([]types.Record, error) {
+	if s == nil {
+		return nil, errors.New("csv source is nil")
+	}
+	if strings.TrimSpace(s.path) == "" {
+		return nil, errors.New("csv source path is empty")
+	}
 	data, err := os.ReadFile(s.path)
 	if err != nil {
 		return nil, err
