@@ -199,6 +199,13 @@ func TestScoreSeparatesDifferentDoses(t *testing.T) {
 		// The parts of a mixture, next to its concentration.
 		{"Insulin Mix 70/30 100 units/ml", "Insulin Mix 50/50 100 units/ml", false},
 		{"Insulin Mix 70/30 100 units/ml", "Insulin Mix 70-30 100 U/mL", true},
+		// One percent is 10mg in each ml.
+		{"Ofloxacin 0.3 % ophthalmic solution", "Ofloxacin 3 mg/ml ophthalmic solution", true},
+		{"Ofloxacin 0.3 % ophthalmic solution", "Ofloxacin 0.3 mg/ml ophthalmic solution", false},
+		{"Ofloxacin 0.3 % ophthalmic solution", "Ofloxacin 3 mg ophthalmic solution", false},
+		{"Fluocinolone 0.01% topical solution", "Fluocinolone 100 mcg / ml topical solution", true},
+		{"Piperonyl butoxide 4% / pyrethrins 0.33% shampoo", "Piperonyl butoxide 40 mg/ml / pyrethrins 3.3 mg/ml shampoo", true},
+		{"Piperonyl butoxide 4% / pyrethrins 0.33% shampoo", "Piperonyl butoxide 40 mg/ml / pyrethrins 33 mg/ml shampoo", false},
 		// Amounts used to be rounded to the same number.
 		{"Warfarin 9007199254740993 mg", "Warfarin 9007199254740992 mg", false},
 		{"Warfarin 0.0000004 mg", "Warfarin 0.0000001 mg", false},

@@ -39,6 +39,9 @@ var (
 	hours     = regexp.MustCompile(`^(?:h|hrs?|hours?)\b`)
 )
 
+// perMl follows a mass that is dissolved in each ml, as in "3mg/ml".
+var perMl = regexp.MustCompile(`^[\s\p{Z}]*/[\s\p{Z}]*ml\b`)
+
 // plainNumber matches a number that can only be read one way, unlike "2,5".
 var plainNumber = regexp.MustCompile(`^(\d+|[1-9]\d{0,2}(,\d{3})+)?(\.\d+)?$`)
 
@@ -79,6 +82,8 @@ type dose struct {
 	// maybeCount is set for the 30 of "25mg-30 tablets", which can also be the
 	// strength of a second ingredient.
 	maybeCount bool
+	// perMlEnd is where the "/ml" of "3mg/ml" ends, or 0 without one.
+	perMlEnd int
 }
 
 type PreparedRecord struct {
@@ -166,8 +171,15 @@ func (a PreparedRecord) Score(b PreparedRecord, measure SimilarityMeasure) float
 		return measure.Compare(a.canonicalName, b.canonicalName)
 	}
 	common := make([]dose, len(x))
+	x, y = slices.Clone(x), slices.Clone(y)
 	for i := range x {
 		common[i] = clearer(x[i], y[i])
+		// Replace all of "3mg/ml" when the other record says "0.3%".
+		if isPercentOf(x[i], y[i]) {
+			y[i].end = y[i].perMlEnd
+		} else if isPercentOf(y[i], x[i]) {
+			x[i].end = x[i].perMlEnd
+		}
 	}
 	return measure.Compare(rewriteDoses(a.name, x, common), rewriteDoses(b.name, y, common))
 }
@@ -192,7 +204,7 @@ func clearer(a, b dose) dose {
 
 // sameAmount reports whether two doses can be the same amount.
 func sameAmount(a, b dose) bool {
-	if a.canonical == b.canonical {
+	if a.canonical == b.canonical || isPercentOf(a, b) || isPercentOf(b, a) {
 		return true
 	}
 	if a.unit == "" || b.unit == "" {
@@ -202,6 +214,12 @@ func sameAmount(a, b dose) bool {
 	}
 	// The 250 in "250/5ml" isn't in ml, so a shared unit isn't certain.
 	return a.shared != b.shared && a.number == b.number
+}
+
+// isPercentOf reports whether a is the strength of b in percent, as in "0.3%" and
+// "3mg/ml". One percent is 10mg in each ml.
+func isPercentOf(a, b dose) bool {
+	return a.unit == "%" && b.perMlEnd > 0 && plainNumber.MatchString(a.number) && movePoint(a.number, 1)+"mg" == b.canonical
 }
 
 func isThousandTimes(a, b string) bool {
@@ -303,6 +321,9 @@ func splitDoses(name string, start, end int) []dose {
 		d.text = name[d.start:d.end]
 		d.canonical = canonicalDose(d.number, d.unit)
 		d.number = canonicalDose(d.number, "")
+		if m := perMl.FindString(name[d.end:]); m != "" && doseUnits[d.unit].canonical == "mg" {
+			d.perMlEnd = d.end + len(m)
+		}
 	}
 	return doses
 }
