@@ -172,10 +172,23 @@ func (s *CsvSource) FetchMetadata(patientID string) (types.MedicalImageMetadata,
 // delimiter returns the separator the header row uses. Excel writes semicolons
 // where the comma is the decimal separator.
 func delimiter(data []byte) rune {
-	header, _, _ := bytes.Cut(data, []byte("\n"))
-	best, most := ',', bytes.Count(header, []byte(","))
+	var counts [256]int
+	quoted := false
+	for _, c := range data {
+		if c == '"' {
+			// An escaped double quote toggles twice, leaving quoted unchanged.
+			quoted = !quoted
+		} else if !quoted {
+			if c == '\n' {
+				break
+			}
+			counts[c]++
+		}
+	}
+
+	best, most := ',', counts[',']
 	for _, candidate := range []rune{';', '\t'} {
-		if n := bytes.Count(header, []byte(string(candidate))); n > most {
+		if n := counts[candidate]; n > most {
 			best, most = candidate, n
 		}
 	}
