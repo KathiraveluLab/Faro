@@ -114,6 +114,8 @@ To test the Faro cluster locally using Docker Compose:
    docker-compose logs -f worker
    ```
 
+**Upgrading:** update the master and all workers together. The master ignores results without a scan ID, and older workers do not send one, so their matches would be missing without an error.
+
 ## Architecture
 Faro is designed as a distributed middleware:
 - **Master Node**: Fetches data from sources and orchestrates comparison jobs.
