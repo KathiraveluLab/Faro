@@ -184,3 +184,20 @@ func TestCsvFilesAreComparedWithEachOther(t *testing.T) {
 		t.Errorf("got %+v, want only north/1 and south/2", results)
 	}
 }
+
+func TestNewCsvSourcesRejectsDirectory(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := NewCsvSources([]string{dir}); err == nil {
+		t.Fatalf("expected error when passing directory %q to NewCsvSources", dir)
+	}
+}
+
+func TestCsvSourceNilAndEmptyPath(t *testing.T) {
+	var nilSrc *CsvSource
+	if _, err := nilSrc.FetchRecords(); err == nil {
+		t.Fatal("expected error from nil CsvSource.FetchRecords, got nil")
+	}
+	if _, err := NewCsvSource("", "empty").FetchRecords(); err == nil {
+		t.Fatal("expected error from empty path CsvSource.FetchRecords, got nil")
+	}
+}
