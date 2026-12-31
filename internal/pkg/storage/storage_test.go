@@ -253,3 +253,33 @@ func TestPutDuplicateKeepsDifferentPairsApart(t *testing.T) {
 		}
 	}
 }
+
+func TestBadgerStoreEmptyPathAndNilGuards(t *testing.T) {
+	if _, err := NewBadgerStore(""); err == nil {
+		t.Fatal("expected error for empty BadgerStore path, got nil")
+	}
+	if _, err := NewBadgerStore("   "); err == nil {
+		t.Fatal("expected error for whitespace BadgerStore path, got nil")
+	}
+
+	for _, s := range []*BadgerStore{nil, {}} {
+		if err := s.PutRecord(types.Record{ID: "R1"}); err == nil {
+			t.Fatal("expected error from uninitialized PutRecord")
+		}
+		if _, err := s.GetRecord("R1"); err == nil {
+			t.Fatal("expected error from uninitialized GetRecord")
+		}
+		if err := s.PutDuplicate(types.SimilarityResult{RecordA: "A", RecordB: "B"}); err == nil {
+			t.Fatal("expected error from uninitialized PutDuplicate")
+		}
+		if _, err := s.ListRecords(); err == nil {
+			t.Fatal("expected error from uninitialized ListRecords")
+		}
+		if _, err := s.GetDuplicates(); err == nil {
+			t.Fatal("expected error from uninitialized GetDuplicates")
+		}
+		if err := s.Close(); err != nil {
+			t.Fatalf("expected nil from uninitialized Close, got %v", err)
+		}
+	}
+}

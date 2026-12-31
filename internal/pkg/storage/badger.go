@@ -6,8 +6,11 @@ import (
 	"faro/internal/pkg/types"
 	"fmt"
 	"github.com/dgraph-io/badger/v4"
+	"strings"
 	"sync"
 )
+
+var errStoreNotInitialized = errors.New("badger store is not initialized")
 
 // BadgerStore implements the Store interface using BadgerDB for persistence.
 type BadgerStore struct {
@@ -18,6 +21,9 @@ type BadgerStore struct {
 
 // NewBadgerStore initializes a new BadgerDB at the specified path.
 func NewBadgerStore(path string) (*BadgerStore, error) {
+	if strings.TrimSpace(path) == "" {
+		return nil, errors.New("badger store path must not be empty")
+	}
 	opts := badger.DefaultOptions(path).WithLoggingLevel(badger.ERROR)
 	db, err := badger.Open(opts)
 	if err != nil {
@@ -27,6 +33,9 @@ func NewBadgerStore(path string) (*BadgerStore, error) {
 }
 
 func (s *BadgerStore) PutRecord(record types.Record) error {
+	if s == nil || s.db == nil {
+		return errStoreNotInitialized
+	}
 	if record.ID == "" {
 		return ErrEmptyRecordID
 	}
@@ -41,6 +50,9 @@ func (s *BadgerStore) PutRecord(record types.Record) error {
 }
 
 func (s *BadgerStore) GetRecord(id string) (types.Record, error) {
+	if s == nil || s.db == nil {
+		return types.Record{}, errStoreNotInitialized
+	}
 	if id == "" {
 		return types.Record{}, ErrEmptyRecordID
 	}
@@ -64,6 +76,9 @@ func (s *BadgerStore) GetRecord(id string) (types.Record, error) {
 }
 
 func (s *BadgerStore) PutDuplicate(result types.SimilarityResult) error {
+	if s == nil || s.db == nil {
+		return errStoreNotInitialized
+	}
 	if result.RecordA == "" || result.RecordB == "" {
 		return ErrEmptyRecordID
 	}
@@ -92,6 +107,9 @@ func (s *BadgerStore) PutDuplicate(result types.SimilarityResult) error {
 }
 
 func (s *BadgerStore) ListRecords() ([]types.Record, error) {
+	if s == nil || s.db == nil {
+		return nil, errStoreNotInitialized
+	}
 	var records []types.Record
 	err := s.db.View(func(txn *badger.Txn) error {
 		opts := badger.DefaultIteratorOptions
@@ -120,6 +138,9 @@ func (s *BadgerStore) ListRecords() ([]types.Record, error) {
 }
 
 func (s *BadgerStore) GetDuplicates() ([]types.SimilarityResult, error) {
+	if s == nil || s.db == nil {
+		return nil, errStoreNotInitialized
+	}
 	var results []types.SimilarityResult
 	err := s.db.View(func(txn *badger.Txn) error {
 		opts := badger.DefaultIteratorOptions
@@ -148,5 +169,8 @@ func (s *BadgerStore) GetDuplicates() ([]types.SimilarityResult, error) {
 }
 
 func (s *BadgerStore) Close() error {
+	if s == nil || s.db == nil {
+		return nil
+	}
 	return s.db.Close()
 }
