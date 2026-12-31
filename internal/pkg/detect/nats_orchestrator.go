@@ -103,7 +103,30 @@ func removeJobsFromResults(js nats.JetStreamContext) error {
 	return err
 }
 
-// PublishJobs pushes record pairs into the JetStream for workers to process.
+const blockSize = 100
+
+func splitBlocks(records []types.Record, maxBytes int) ([][]types.Record, error) {
+	var blocks [][]types.Record
+	start, size := 0, 0
+	for i, r := range records {
+		data, err := json.Marshal(r)
+		if err != nil {
+			return nil, err
+		}
+		n := len(data) + 1
+		if n > maxBytes {
+			return nil, fmt.Errorf("record %s is too big for a NATS message", r.ID)
+		}
+		if i-start == blockSize || size+n > maxBytes {
+			blocks = append(blocks, records[start:i])
+			start, size = i, 0
+		}
+		size += n
+	}
+	return append(blocks, records[start:]), nil
+}
+
+// PublishJobs sends the records to the workers in blocks, so that every pair is compared once.
 func (o *NatsOrchestrator) PublishJobs(records []types.Record) error {
 	if o == nil || o.js == nil {
 		return fmt.Errorf("nats orchestrator is not initialized")
@@ -115,9 +138,19 @@ func (o *NatsOrchestrator) PublishJobs(records []types.Record) error {
 		return fmt.Errorf("nats orchestrator is closed")
 	}
 
-	for i := 0; i < len(records); i++ {
-		for j := i + 1; j < len(records); j++ {
-			job := Job{RecordA: records[i], RecordB: records[j]}
+	if len(records) < 2 {
+		return nil
+	}
+	blocks, err := splitBlocks(records, int(o.nc.MaxPayload()-1024)/2)
+	if err != nil {
+		return err
+	}
+	for i := range blocks {
+		for j := i; j < len(blocks); j++ {
+			job := Job{RecordsA: blocks[i]}
+			if j > i {
+				job.RecordsB = blocks[j]
+			}
 			data, err := json.Marshal(job)
 			if err != nil {
 				return err

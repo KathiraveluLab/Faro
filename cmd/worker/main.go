@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"faro/internal/pkg/detect"
-	"faro/internal/pkg/types"
 	"fmt"
 	"github.com/nats-io/nats.go"
 	"os"
@@ -55,8 +54,7 @@ func run(ctx context.Context, natsURL string, opts ...nats.Option) error {
 		return err
 	}
 
-	measure := detect.Levenshtein{}
-	normalizer := detect.NewClinicalNormalizer()
+	orchestrator := detect.NewOrchestrator(detect.Levenshtein{}, detect.NewClinicalNormalizer(), 1)
 
 	fmt.Println("Worker ready. Listening for comparison jobs...")
 
@@ -88,6 +86,7 @@ func run(ctx context.Context, natsURL string, opts ...nats.Option) error {
 				continue
 			}
 
+		nextJob:
 			for _, msg := range msgs {
 				var job detect.Job
 				if err := json.Unmarshal(msg.Data, &job); err != nil {
@@ -95,31 +94,20 @@ func run(ctx context.Context, natsURL string, opts ...nats.Option) error {
 					continue
 				}
 
-				// Perform comparison
-				a := detect.Prepare(job.RecordA, normalizer)
-				b := detect.Prepare(job.RecordB, normalizer)
-				score := a.Score(b, measure)
-
-				if score > 0.8 {
-					unknown := a.PatientUnknown(b)
-					result := types.SimilarityResult{
-						RecordA:        job.RecordA.ID,
-						RecordB:        job.RecordB.ID,
-						Score:          score,
-						Algorithm:      measure.Name(),
-						IsDuplicate:    !unknown,
-						PatientUnknown: unknown,
-					}
+				// NATS gives the job to another worker after 30 seconds of silence.
+				stillBusy := func() { msg.InProgress() }
+				for _, result := range orchestrator.RunJob(job, stillBusy) {
+					stillBusy()
 					reply := nats.NewMsg(detect.ResultSubject)
 					reply.Header.Set(detect.ScanHeader, msg.Header.Get(detect.ScanHeader))
 					reply.Data, _ = json.Marshal(result)
 					if _, err := js.PublishMsg(reply); err != nil {
 						fmt.Printf("Publishing result failed: %v\n", err)
 						msg.NakWithDelay(retryDelay(msg))
-						continue
+						continue nextJob
 					}
-					if !unknown {
-						fmt.Printf("Duplicate Found: %s <-> %s (%.2f)\n", job.RecordA.ID, job.RecordB.ID, score)
+					if result.IsDuplicate {
+						fmt.Printf("Duplicate Found: %s <-> %s (%.2f)\n", result.RecordA, result.RecordB, result.Score)
 					}
 				}
 

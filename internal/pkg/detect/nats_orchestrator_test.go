@@ -2,6 +2,8 @@ package detect
 
 import (
 	"encoding/json"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -104,20 +106,91 @@ func TestSubscribeResultsReceivesWorkerPublish(t *testing.T) {
 	}
 }
 
-func TestPublishJobsStoresEveryPair(t *testing.T) {
+func TestPublishJobsSendsEachPairOnce(t *testing.T) {
+	for _, tc := range []struct {
+		name              string
+		records, textSize int
+		jobs              uint64
+	}{
+		{"no records", 0, 10, 0},
+		{"one record", 1, 10, 0},
+		{"one block", 3, 10, 1},
+		{"full block", 100, 10, 1},
+		{"several blocks", 250, 10, 6},
+		{"long texts", 12, 200_000, 21},
+		{"escaped texts", 12, -40_000, 21},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			o, err := NewNatsOrchestrator(runJetStream(t))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer o.Close()
+
+			text := strings.Repeat("x", max(tc.textSize, 0)) + strings.Repeat("<", max(-tc.textSize, 0))
+			records := make([]types.Record, tc.records)
+			for i := range records {
+				records[i] = types.Record{ID: fmt.Sprint(i), Attributes: map[string]string{"name": text}}
+			}
+			if err := o.PublishJobs(records); err != nil {
+				t.Fatal(err)
+			}
+
+			jobs := countMessages(t, o.js, JobSubject)
+			if jobs != tc.jobs {
+				t.Errorf("sent %d jobs, want %d", jobs, tc.jobs)
+			}
+			sub, err := o.js.PullSubscribe(JobSubject, "test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			seen := map[[2]string]int{}
+			for range jobs {
+				msgs, err := sub.Fetch(1)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var job Job
+				if err := json.Unmarshal(msgs[0].Data, &job); err != nil {
+					t.Fatal(err)
+				}
+				for i, a := range job.RecordsA {
+					others := job.RecordsB
+					if len(others) == 0 {
+						others = job.RecordsA[i+1:]
+					}
+					for _, b := range others {
+						seen[[2]string{a.ID, b.ID}]++
+					}
+				}
+				msgs[0].Ack()
+			}
+			for i := range records {
+				for j := i + 1; j < len(records); j++ {
+					if n := seen[[2]string{records[i].ID, records[j].ID}]; n != 1 {
+						t.Errorf("pair %d, %d was sent %d times, want 1", i, j, n)
+					}
+				}
+			}
+			if want := len(records) * (len(records) - 1) / 2; len(seen) != want {
+				t.Errorf("sent %d different pairs, want %d", len(seen), want)
+			}
+		})
+	}
+}
+
+func TestPublishJobsSendsNothingIfARecordIsTooBig(t *testing.T) {
 	o, err := NewNatsOrchestrator(runJetStream(t))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer o.Close()
 
-	records := []types.Record{{ID: "A"}, {ID: "B"}, {ID: "C"}}
-	if err := o.PublishJobs(records); err != nil {
-		t.Fatal(err)
+	if err := o.PublishJobs([]types.Record{{ID: "A"}, {ID: "OK"}, {ID: "HUGE", Attributes: map[string]string{"name": strings.Repeat("x", 600_000)}}}); err == nil {
+		t.Error("expected an error for a record that fits in no job, got nil")
 	}
-
-	if n := countMessages(t, o.js, JobSubject); n != 3 {
-		t.Errorf("stream holds %d job messages, want 3", n)
+	if n := countMessages(t, o.js, JobSubject); n != 0 {
+		t.Errorf("%d jobs were sent before the error, want 0", n)
 	}
 }
 

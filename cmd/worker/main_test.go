@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"strings"
 	"testing"
 	"time"
 
@@ -316,8 +317,8 @@ func TestRunReachesJobsBehindFailingOnes(t *testing.T) {
 	}
 	for _, name := range []string{"Aspirin 81mg", "Aspirin 81mg", "Aspirin 81mg", "Aspirin 81mg", "Aspirin 81mg", "Lisinopril 10mg"} {
 		data, err := json.Marshal(detect.Job{
-			RecordA: types.Record{ID: "REC001", Attributes: map[string]string{"name": "Aspirin 81mg"}},
-			RecordB: types.Record{ID: "REC002", Attributes: map[string]string{"name": name}},
+			RecordsA: []types.Record{{ID: "REC001", Attributes: map[string]string{"name": "Aspirin 81mg"}}},
+			RecordsB: []types.Record{{ID: "REC002", Attributes: map[string]string{"name": name}}},
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -429,5 +430,108 @@ func TestRunRecoversWhenNATSLosesItsData(t *testing.T) {
 	case err := <-errc:
 		t.Fatalf("run returned after the data loss: %v", err)
 	default:
+	}
+}
+
+func TestRunFindsSameDuplicatesAsLocalRun(t *testing.T) {
+	names := []string{"ASA 81mg", "Aspirin 81 mg", "Warfarin 5mg", "Warfarin 5 mg tablet", "HCTZ 25 milligram", "Hydrochlorothiazide 25mg", "Metformin 500mg"}
+	records := make([]types.Record, 250)
+	for i := range records {
+		records[i] = types.Record{ID: fmt.Sprintf("REC%03d", i), Attributes: map[string]string{"patient": fmt.Sprint("Patient ", i%60), "name": names[i%len(names)]}}
+	}
+	delete(records[7].Attributes, "patient")
+	want := detect.NewOrchestrator(detect.Levenshtein{}, detect.NewClinicalNormalizer(), 4).Run(records)
+
+	s := startNATS(t, -1, t.TempDir())
+	for range 3 {
+		startWorker(t, s.ClientURL())
+	}
+	o, err := detect.NewNatsOrchestrator(s.ClientURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer o.Close()
+	results := make(chan types.SimilarityResult, 1000)
+	if err := o.SubscribeResults(func(res types.SimilarityResult) { results <- res }); err != nil {
+		t.Fatal(err)
+	}
+	if err := o.PublishJobs(records); err != nil {
+		t.Fatal(err)
+	}
+
+	if len(want) == 0 {
+		t.Fatal("no duplicates to compare")
+	}
+	got := map[types.SimilarityResult]int{}
+	for i := range want {
+		select {
+		case res := <-results:
+			got[res]++
+		case <-time.After(10 * time.Second):
+			t.Fatalf("workers reported %d results, local run found %d", i, len(want))
+		}
+	}
+	for _, res := range want {
+		if got[res] != 1 {
+			t.Errorf("workers reported %+v %d times, want 1", res, got[res])
+		}
+	}
+	select {
+	case res := <-results:
+		t.Errorf("extra result %+v", res)
+	case <-time.After(300 * time.Millisecond):
+	}
+}
+
+func TestRunKeepsLongJob(t *testing.T) {
+	s := startNATS(t, -1, t.TempDir())
+	o, err := detect.NewNatsOrchestrator(s.ClientURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer o.Close()
+	nc, err := nats.Connect(s.ClientURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer nc.Close()
+	js, err := nc.JetStream()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const ackWait = time.Second
+	if _, err := js.AddConsumer(detect.JobStreamName, &nats.ConsumerConfig{Durable: "faro-worker", AckPolicy: nats.AckExplicitPolicy, AckWait: ackWait}); err != nil {
+		t.Fatal(err)
+	}
+	records := make([]types.Record, 1010)
+	for i := range records {
+		records[i] = types.Record{ID: fmt.Sprint(i), Attributes: map[string]string{"name": strings.Repeat(string(rune('a'+i%26)), 250)}}
+	}
+	data, err := json.Marshal(detect.Job{RecordsA: records[:1000], RecordsB: records[1000:]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := js.Publish(detect.JobSubject, data); err != nil {
+		t.Fatal(err)
+	}
+	startWorker(t, s.ClientURL())
+	startWorker(t, s.ClientURL())
+
+	deadline := time.Now().Add(60 * time.Second)
+	for {
+		info, err := js.ConsumerInfo(detect.JobStreamName, "faro-worker")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Delivered.Consumer > 1 {
+			t.Fatal("job was delivered again while the worker was still busy with it")
+		}
+		if info.AckFloor.Consumer == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("job never finished")
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }
