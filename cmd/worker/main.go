@@ -110,8 +110,10 @@ func run(ctx context.Context, natsURL string, opts ...nats.Option) error {
 						IsDuplicate:    !unknown,
 						PatientUnknown: unknown,
 					}
-					data, _ := json.Marshal(result)
-					if _, err := js.Publish(detect.ResultSubject, data); err != nil {
+					reply := nats.NewMsg(detect.ResultSubject)
+					reply.Header.Set(detect.ScanHeader, msg.Header.Get(detect.ScanHeader))
+					reply.Data, _ = json.Marshal(result)
+					if _, err := js.PublishMsg(reply); err != nil {
 						fmt.Printf("Publishing result failed: %v\n", err)
 						msg.NakWithDelay(retryDelay(msg))
 						continue

@@ -1,6 +1,7 @@
 package detect
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"faro/internal/pkg/types"
@@ -15,12 +16,17 @@ const (
 	JobStreamName = "FARO_JOBS"
 	JobSubject    = "faro.jobs"
 	ResultSubject = "faro.results"
+
+	// ScanHeader names the scan a job belongs to. Scans share the subjects above, so the
+	// worker copies it to the result and the master skips results of other scans.
+	ScanHeader = "Faro-Scan-Id"
 )
 
-// NatsOrchestrator manages distributed jobs using NATS JetStream.
+// NatsOrchestrator manages the distributed jobs of one scan using NATS JetStream.
 type NatsOrchestrator struct {
 	nc     *nats.Conn
 	js     nats.JetStreamContext
+	scanID string
 	mu     sync.Mutex
 	subs   []*nats.Subscription
 	closed bool
@@ -49,7 +55,7 @@ func NewNatsOrchestrator(url string) (*NatsOrchestrator, error) {
 		}
 	}
 
-	return &NatsOrchestrator{nc: nc, js: js}, nil
+	return &NatsOrchestrator{nc: nc, js: js, scanID: rand.Text()}, nil
 }
 
 // EnsureStream creates the two streams that the master and the worker share: FARO for
@@ -116,7 +122,10 @@ func (o *NatsOrchestrator) PublishJobs(records []types.Record) error {
 			if err != nil {
 				return err
 			}
-			_, err = o.js.Publish(JobSubject, data)
+			msg := nats.NewMsg(JobSubject)
+			msg.Header.Set(ScanHeader, o.scanID)
+			msg.Data = data
+			_, err = o.js.PublishMsg(msg)
 			if err != nil {
 				return err
 			}
@@ -125,7 +134,8 @@ func (o *NatsOrchestrator) PublishJobs(records []types.Record) error {
 	return nil
 }
 
-// SubscribeResults calls handle for each result workers publish from now on, until Close.
+// SubscribeResults calls handle for each result workers publish for this scan from now on,
+// until Close.
 func (o *NatsOrchestrator) SubscribeResults(handle func(types.SimilarityResult)) error {
 	if o == nil || o.js == nil {
 		return fmt.Errorf("nats orchestrator is not initialized")
@@ -141,6 +151,10 @@ func (o *NatsOrchestrator) SubscribeResults(handle func(types.SimilarityResult))
 	}
 
 	sub, err := o.js.Subscribe(ResultSubject, func(msg *nats.Msg) {
+		if msg.Header.Get(ScanHeader) != o.scanID {
+			msg.Ack()
+			return
+		}
 		var res types.SimilarityResult
 		if err := json.Unmarshal(msg.Data, &res); err != nil {
 			fmt.Printf("Skipping bad result message: %v\n", err)
