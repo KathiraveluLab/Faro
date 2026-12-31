@@ -53,6 +53,10 @@ cd Faro
 go mod tidy
 ```
 
+## Benchmarks
+
+See [the batch LSH benchmark](docs/lsh-benchmark.md) for reproduction commands, allocation measurements, and results against exhaustive pair scoring.
+
 ## Execution
 
 ### Option 1: Single-Node (1-Click Demo)
