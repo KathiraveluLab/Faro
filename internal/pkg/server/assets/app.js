@@ -12,7 +12,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const firstRetryDelay = 1000;
     const maxRetryDelay = 10000;
     let retryDelay = firstRetryDelay;
-    let missedResults = false; // the connection was down, so the table can be out of date
+    let missedResults = true; // results found while not connected are not sent again, so sync first
 
     function connect() {
         const ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
@@ -148,7 +148,7 @@ document.addEventListener('DOMContentLoaded', () => {
         return true;
     }
 
-    // Results found before this page connected were broadcast to nobody, so load them from the store.
+    // Show the stored results right away, even if the WebSocket never connects.
     async function loadDuplicates() {
         try {
             const resp = await fetch('/api/duplicates');
