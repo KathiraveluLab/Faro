@@ -2,7 +2,9 @@ package detect
 
 import (
 	"faro/internal/pkg/types"
+	"slices"
 	"sync"
+	"sync/atomic"
 )
 
 // Job represents a pair of records to be compared by a worker.
@@ -26,7 +28,7 @@ func NewOrchestrator(measure SimilarityMeasure, norm Normalizer, workers int) *O
 	}
 }
 
-// Run executes the detection process in parallel.
+// Run executes the detection process in parallel. Results are in record order.
 func (o *Orchestrator) Run(records []types.Record) []types.SimilarityResult {
 	// Normalize each record once instead of once per pair.
 	prepared := make([]PreparedRecord, len(records))
@@ -34,57 +36,43 @@ func (o *Orchestrator) Run(records []types.Record) []types.SimilarityResult {
 		prepared[i] = Prepare(r, o.Normalizer)
 	}
 
-	jobs := make(chan [2]int, len(records)*2)
-	results := make(chan types.SimilarityResult, len(records)*2)
+	// Each record writes only to its own row, so the workers need no lock.
+	rows := make([][]types.SimilarityResult, len(records))
+	var next atomic.Int64
 	var wg sync.WaitGroup
-
-	// Start workers
 	for range max(1, o.NumWorkers) {
 		wg.Add(1)
-		go o.worker(records, prepared, jobs, results, &wg)
-	}
-
-	// Generate jobs (Cartesian product for simplicity in this prototype)
-	go func() {
-		for i := 0; i < len(records); i++ {
-			for j := i + 1; j < len(records); j++ {
-				jobs <- [2]int{i, j}
+		go func() {
+			defer wg.Done()
+			// Take the next free record until there are none left. Early records
+			// have more pairs than late ones, so fixed shares would be uneven.
+			for i := int(next.Add(1)) - 1; i < len(records); i = int(next.Add(1)) - 1 {
+				rows[i] = o.matches(i, records, prepared)
 			}
-		}
-		close(jobs)
-	}()
-
-	// Wait for workers in a separate goroutine
-	go func() {
-		wg.Wait()
-		close(results)
-	}()
-
-	// Collect results
-	var finalResults []types.SimilarityResult
-	for res := range results {
-		finalResults = append(finalResults, res)
+		}()
 	}
+	wg.Wait()
 
-	return finalResults
+	return slices.Concat(rows...)
 }
 
-func (o *Orchestrator) worker(records []types.Record, prepared []PreparedRecord, jobs <-chan [2]int, results chan<- types.SimilarityResult, wg *sync.WaitGroup) {
-	defer wg.Done()
-	for job := range jobs {
-		a, b := job[0], job[1]
-		score := prepared[a].Score(prepared[b], o.Measure)
+// matches compares record i with every later record.
+func (o *Orchestrator) matches(i int, records []types.Record, prepared []PreparedRecord) []types.SimilarityResult {
+	var found []types.SimilarityResult
+	for j := i + 1; j < len(records); j++ {
+		score := prepared[i].Score(prepared[j], o.Measure)
 
 		if score > 0.8 {
-			unknown := prepared[a].PatientUnknown(prepared[b])
-			results <- types.SimilarityResult{
-				RecordA:        records[a].ID,
-				RecordB:        records[b].ID,
+			unknown := prepared[i].PatientUnknown(prepared[j])
+			found = append(found, types.SimilarityResult{
+				RecordA:        records[i].ID,
+				RecordB:        records[j].ID,
 				Score:          score,
 				Algorithm:      o.Measure.Name(),
 				IsDuplicate:    !unknown,
 				PatientUnknown: unknown,
-			}
+			})
 		}
 	}
+	return found
 }

@@ -3,6 +3,8 @@ package detect
 import (
 	"fmt"
 	"math/rand"
+	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -65,6 +67,67 @@ func BenchmarkOrchestratorRun(b *testing.B) {
 			o := NewOrchestrator(Levenshtein{}, NewClinicalNormalizer(), 4)
 			b.ReportAllocs()
 			for i := 0; i < b.N; i++ {
+				o.Run(records)
+			}
+		})
+	}
+}
+
+// realNameRecords uses real product names from the openFDA NDC directory
+// (https://open.fda.gov/data/ndc/). The patients are made up, and every third
+// record repeats an earlier one with a typo or other spacing.
+func realNameRecords(tb testing.TB, n, patients int) []types.Record {
+	data, err := os.ReadFile("testdata/ndc_names.txt")
+	if err != nil {
+		tb.Fatal(err)
+	}
+	names := strings.Split(strings.TrimSpace(string(data)), "\n")
+	rng := rand.New(rand.NewSource(7))
+	records := make([]types.Record, n)
+	for i := range records {
+		name, patient := names[rng.Intn(len(names))], fmt.Sprintf("Patient %d", rng.Intn(patients))
+		if i > 0 && i%3 == 0 {
+			old := records[rng.Intn(i)].Attributes
+			typo := []byte(old["name"])
+			typo[rng.Intn(len(typo))] = byte('a' + rng.Intn(26))
+			name, patient = strings.ReplaceAll(string(typo), " mg", "mg"), old["patient"]
+		}
+		records[i] = types.Record{ID: fmt.Sprintf("N%05d", i), Attributes: map[string]string{"patient": patient, "name": name}}
+	}
+	return records
+}
+
+func TestRunKeepsRecordOrder(t *testing.T) {
+	records := realNameRecords(t, 400, 10)
+	prepared := make([]PreparedRecord, len(records))
+	for i, r := range records {
+		prepared[i] = Prepare(r, NewClinicalNormalizer())
+	}
+	var want []types.SimilarityResult
+	for i := range records {
+		for j := i + 1; j < len(records); j++ {
+			if score := prepared[i].Score(prepared[j], Levenshtein{}); score > 0.8 {
+				want = append(want, types.SimilarityResult{RecordA: records[i].ID, RecordB: records[j].ID, Score: score, Algorithm: "Levenshtein", IsDuplicate: true})
+			}
+		}
+	}
+	if len(want) == 0 {
+		t.Fatal("no duplicate pairs to compare")
+	}
+	for _, workers := range []int{1, 4, 500} {
+		if got := NewOrchestrator(Levenshtein{}, NewClinicalNormalizer(), workers).Run(records); !slices.Equal(got, want) {
+			t.Errorf("workers=%d: got %d results that differ from the %d expected ones", workers, len(got), len(want))
+		}
+	}
+}
+
+func BenchmarkRunRealNames(b *testing.B) {
+	for _, size := range []struct{ records, patients int }{{2000, 1}, {4000, 200}} {
+		records := realNameRecords(b, size.records, size.patients)
+		b.Run(fmt.Sprintf("records=%d/patients=%d", size.records, size.patients), func(b *testing.B) {
+			o := NewOrchestrator(Levenshtein{}, NewClinicalNormalizer(), 4)
+			b.ReportAllocs()
+			for b.Loop() {
 				o.Run(records)
 			}
 		})
