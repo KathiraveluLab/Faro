@@ -9,6 +9,7 @@ import (
 	"faro/internal/pkg/types"
 	"flag"
 	"fmt"
+	"net"
 	"os"
 
 	"github.com/nats-io/nats.go"
@@ -20,8 +21,13 @@ func main() {
 		fmt.Fprintln(flag.CommandLine.Output(), "Usage: faro [file.csv ...]\n\nScans the records of the CSV files for duplicates, or built-in demo records if no file is given.")
 	}
 	flag.Parse()
-	files := flag.Args()
+	if err := run(flag.Args(), ":8089"); err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
+	}
+}
 
+func run(files []string, dashboardAddr string) error {
 	fmt.Println("Faro Near-Duplicate Detection Engine (Prototype)")
 
 	// 1. Initialize storage and components
@@ -30,25 +36,27 @@ func main() {
 	normalizer := detect.NewClinicalNormalizer()
 
 	// 2. Initialize and start the Resolution Dashboard (Phase 7)
+	listener, err := net.Listen("tcp", dashboardAddr)
+	if err != nil {
+		return fmt.Errorf("start dashboard: %w", err)
+	}
+	defer listener.Close()
 	srv := server.NewServer(store)
+	dashboardDone := make(chan error, 1)
 	go func() {
-		if err := srv.Start(":8089"); err != nil {
-			fmt.Printf("Dashboard error: %v\n", err)
-		}
+		dashboardDone <- srv.Serve(listener)
 	}()
 
 	// 3. Initialize Source Adapters (Phase 5)
 	fmt.Println("\nInitializing Source Adapters...")
 	var records []types.Record
-	var err error
 	if len(files) > 0 {
 		records, err = loadFiles(files)
 	} else {
 		records, err = loadDemo()
 	}
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		os.Exit(1)
+		return err
 	}
 
 	for _, r := range records {
@@ -121,9 +129,9 @@ func main() {
 		}
 	}
 
-	fmt.Println("\nEngine is running. Dashboard active at http://localhost:8089")
+	fmt.Printf("\nEngine is running. Dashboard active at http://localhost:%d\n", listener.Addr().(*net.TCPAddr).Port)
 	fmt.Println("Press Ctrl+C to terminate.")
-	select {} // Keep running for the dashboard
+	return <-dashboardDone
 }
 
 // loadFiles reads the records of all the CSV files, to be compared as one set.

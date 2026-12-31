@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"github.com/gorilla/websocket"
 	"mime"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -105,10 +106,20 @@ func (s *Server) Handler() http.Handler {
 }
 
 func (s *Server) Start(addr string) error {
-	go s.Hub.Run()
+	listener, err := net.Listen("tcp", addr)
+	if err != nil {
+		return err
+	}
+	return s.Serve(listener)
+}
 
-	fmt.Printf("Faro Dashboard starting on %s\n", addr)
-	return http.ListenAndServe(addr, s.Handler())
+// Serve runs the dashboard on a listener that the caller has already bound.
+func (s *Server) Serve(listener net.Listener) error {
+	go s.Hub.Run()
+	defer s.Hub.Stop()
+
+	fmt.Printf("Faro Dashboard starting on %s\n", listener.Addr())
+	return http.Serve(listener, s.Handler())
 }
 
 func (s *Server) serveWs(w http.ResponseWriter, r *http.Request) {
