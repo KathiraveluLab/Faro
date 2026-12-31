@@ -89,7 +89,7 @@ id,patient_name,record_text
 2,Jane Smith,Warfarin 5mg
 ```
 
-Files must be UTF-8 (in Excel: *CSV UTF-8*) and can be separated by commas, semicolons or tabs. Results name a record by its file and ID, such as `north/1`. If a row cannot be used, Faro names the line and stops without scanning. If a NATS server is running, the records are also sent to it, as in distributed mode.
+Files must be UTF-8 (in Excel: *CSV UTF-8*) and can be separated by commas, semicolons or tabs. Results name a record by its file and ID, such as `north/1`. If a row cannot be used, Faro names the line and stops without scanning. If NATS and a worker are running, the workers scan the records instead, as in distributed mode.
 
 ### Option 2: Distributed Mode (Resilient Cluster)
 This mode uses NATS JetStream for persistent job distribution across multiple worker nodes.
@@ -104,7 +104,7 @@ To test the Faro cluster locally using Docker Compose:
    ```
 
 2. **Run the Master Node**:
-   The `main.go` entry point will detect the NATS server and begin distributing jobs to the pool of workers.
+   The `main.go` entry point will detect the NATS server and distribute the jobs to the pool of workers. If no worker is free, it scans the records itself.
    ```bash
    go run cmd/faro/main.go
    ```

@@ -7,6 +7,7 @@ import (
 	"faro/internal/pkg/types"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/nats-io/nats.go"
 )
@@ -101,6 +102,20 @@ func removeJobsFromResults(js nats.JetStreamContext) error {
 	info.Config.Subjects = []string{ResultSubject}
 	_, err = js.UpdateStream(&info.Config)
 	return err
+}
+
+func (o *NatsOrchestrator) HasWorker() bool {
+	// A busy worker isn't waiting for jobs, so keep looking for two seconds.
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		info, err := o.js.ConsumerInfo(JobStreamName, "faro-worker")
+		if err != nil {
+			return false
+		}
+		if info.NumWaiting > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 const blockSize = 100
