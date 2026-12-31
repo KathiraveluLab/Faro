@@ -107,6 +107,48 @@ func TestRunProcessesJobs(t *testing.T) {
 	}
 }
 
+func TestRunKeepsScansApart(t *testing.T) {
+	s := startNATS(t, -1, t.TempDir())
+	scan := func(id string) (*detect.NatsOrchestrator, <-chan types.SimilarityResult) {
+		t.Helper()
+		o, err := detect.NewNatsOrchestrator(s.ClientURL())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(o.Close)
+		got := make(chan types.SimilarityResult, 10)
+		if err := o.SubscribeResults(func(res types.SimilarityResult) { got <- res }); err != nil {
+			t.Fatal(err)
+		}
+		if err := o.PublishJobs([]types.Record{
+			{ID: id + "1", Attributes: map[string]string{"patient": "Jane Smith", "name": "ASA 81mg"}},
+			{ID: id + "2", Attributes: map[string]string{"patient": "Jane Smith", "name": "Aspirin 81 mg"}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return o, got
+	}
+
+	// Scan A stops before a worker does its job. Scans B and C run at the same time.
+	stopped, _ := scan("A")
+	stopped.Close()
+	_, gotB := scan("B")
+	_, gotC := scan("C")
+	startWorker(t, s.ClientURL())
+
+	// One worker does the jobs in order, so results of other scans would arrive first.
+	for id, got := range map[string]<-chan types.SimilarityResult{"B": gotB, "C": gotC} {
+		select {
+		case res := <-got:
+			if res.RecordA != id+"1" || res.RecordB != id+"2" {
+				t.Errorf("scan %s got %s <-> %s from another scan", id, res.RecordA, res.RecordB)
+			}
+		case <-time.After(10 * time.Second):
+			t.Errorf("scan %s never got its result", id)
+		}
+	}
+}
+
 func TestRunMarksMatchWithNoPatient(t *testing.T) {
 	s := startNATS(t, -1, t.TempDir())
 	o, err := detect.NewNatsOrchestrator(s.ClientURL())

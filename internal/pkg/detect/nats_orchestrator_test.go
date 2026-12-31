@@ -33,15 +33,18 @@ func TestSubscribeResultsReceivesWorkerPublish(t *testing.T) {
 	}
 	defer o.Close()
 
-	// Publish the way cmd/worker does: core NATS, no JetStream ack.
+	// Core NATS, no JetStream ack.
 	nc, err := nats.Connect(url)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer nc.Close()
-	publish := func(data []byte) {
+	publish := func(scanID string, data []byte) {
 		t.Helper()
-		if err := nc.Publish(ResultSubject, data); err != nil {
+		msg := nats.NewMsg(ResultSubject)
+		msg.Header.Set(ScanHeader, scanID)
+		msg.Data = data
+		if err := nc.PublishMsg(msg); err != nil {
 			t.Fatal(err)
 		}
 		if err := nc.Flush(); err != nil {
@@ -50,8 +53,10 @@ func TestSubscribeResultsReceivesWorkerPublish(t *testing.T) {
 	}
 
 	// js.Publish waits until the stream has stored it, so it is older than the consumer.
-	stale, _ := json.Marshal(types.SimilarityResult{RecordA: "OLD1", RecordB: "OLD2"})
-	if _, err := o.js.Publish(ResultSubject, stale); err != nil {
+	stale := nats.NewMsg(ResultSubject)
+	stale.Header.Set(ScanHeader, o.scanID)
+	stale.Data, _ = json.Marshal(types.SimilarityResult{RecordA: "OLD1", RecordB: "OLD2"})
+	if _, err := o.js.PublishMsg(stale); err != nil {
 		t.Fatal(err)
 	}
 
@@ -62,33 +67,38 @@ func TestSubscribeResultsReceivesWorkerPublish(t *testing.T) {
 
 	want := types.SimilarityResult{RecordA: "REC017", RecordB: "REC018", Score: 0.94, Algorithm: "Levenshtein", IsDuplicate: true}
 	data, _ := json.Marshal(want)
-	publish([]byte("not json"))
-	publish(data)
+	foreign, _ := json.Marshal(types.SimilarityResult{RecordA: "OTHER1", RecordB: "OTHER2"})
+	if err := nc.Publish(ResultSubject, foreign); err != nil { // a worker that sends no scan ID
+		t.Fatal(err)
+	}
+	publish("another scan", foreign)
+	publish(o.scanID, []byte("not json"))
+	publish(o.scanID, data)
 
 	select {
 	case res := <-got:
 		if res != want {
-			t.Errorf("got %+v, want %+v (a stale or malformed message came first)", res, want)
+			t.Errorf("got %+v, want %+v (a stale, foreign or malformed message came first)", res, want)
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("handler never received the worker result")
 	}
 
-	// A JetStream consumer that saw both messages and acked or terminated each one.
+	// A JetStream consumer that saw all four messages and acked or terminated each one.
 	deadline := time.Now().Add(3 * time.Second)
 	for {
 		var consumers []*nats.ConsumerInfo
 		for ci := range o.js.ConsumersInfo(StreamName) {
 			consumers = append(consumers, ci)
 		}
-		if len(consumers) == 1 && consumers[0].Delivered.Consumer == 2 && consumers[0].NumAckPending == 0 {
+		if len(consumers) == 1 && consumers[0].Delivered.Consumer == 4 && consumers[0].NumAckPending == 0 {
 			break
 		}
 		if time.Now().After(deadline) {
 			for _, ci := range consumers {
 				t.Logf("consumer %s: delivered %d, ack pending %d", ci.Name, ci.Delivered.Consumer, ci.NumAckPending)
 			}
-			t.Fatalf("want one consumer with 2 delivered and none pending, got %d consumers", len(consumers))
+			t.Fatalf("want one consumer with 4 delivered and none pending, got %d consumers", len(consumers))
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
