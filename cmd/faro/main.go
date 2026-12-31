@@ -58,7 +58,7 @@ func main() {
 	// 4. Run Concurrent Discovery (Phase 4) and Broadcast (Phase 7)
 	fmt.Println("\nRunning concurrent discovery...")
 	orchestrator := detect.NewOrchestrator(measure, normalizer, 4)
-	
+
 	finalResults := orchestrator.Run(records)
 	unknown := 0
 	for _, res := range finalResults {
@@ -146,7 +146,12 @@ func loadFiles(paths []string) ([]types.Record, error) {
 
 // loadDemo reads the built-in demonstration records through the SQL source.
 func loadDemo() ([]types.Record, error) {
-	db, _ := sql.Open("sqlite", ":memory:")
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		return nil, err
+	}
+	defer db.Close()
+
 	db.Exec("CREATE TABLE records (id TEXT, source TEXT, patient_name TEXT, record_text TEXT)")
 	db.Exec("INSERT INTO records VALUES ('REC001', 'MySQL', 'John Doe', 'ASA 81mg')")
 	db.Exec("INSERT INTO records VALUES ('REC002', 'MongoDB', 'John Doe', 'Aspirin 81 mg')")
