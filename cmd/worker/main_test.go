@@ -483,6 +483,77 @@ func TestRunFindsSameDuplicatesAsLocalRun(t *testing.T) {
 	}
 }
 
+func TestRunRepeatsNoResultOnRetry(t *testing.T) {
+	s := startNATS(t, -1, t.TempDir())
+	nc, err := nats.Connect(s.ClientURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer nc.Close()
+	js, err := nc.JetStream()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := &nats.StreamConfig{
+		Name:     detect.StreamName,
+		Subjects: []string{detect.ResultSubject},
+		MaxMsgs:  1,
+		Discard:  nats.DiscardNew,
+	}
+	if _, err := js.AddStream(cfg); err != nil {
+		t.Fatal(err)
+	}
+	o, err := detect.NewNatsOrchestrator(s.ClientURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer o.Close()
+	got := make(chan types.SimilarityResult, 10)
+	if err := o.SubscribeResults(func(res types.SimilarityResult) { got <- res }); err != nil {
+		t.Fatal(err)
+	}
+	if err := o.PublishJobs([]types.Record{
+		{ID: "A", Attributes: map[string]string{"patient": "Jane Smith", "name": "Aspirin 81mg"}},
+		{ID: "B", Attributes: map[string]string{"patient": "Jane Smith", "name": "Aspirin 81mg"}},
+		{ID: "C", Attributes: map[string]string{"patient": "Jane Smith", "name": "Aspirin 81mg"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	startWorker(t, s.ClientURL())
+
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		info, err := js.ConsumerInfo(detect.JobStreamName, "faro-worker")
+		if err == nil && info.Delivered.Consumer >= 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("worker never retried the job: info %+v, err %v", info, err)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	cfg.MaxMsgs = -1
+	if _, err := js.UpdateStream(cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, want := range []string{"A-B", "A-C", "B-C"} {
+		select {
+		case res := <-got:
+			if pair := res.RecordA + "-" + res.RecordB; pair != want {
+				t.Fatalf("got result %s, want %s", pair, want)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatalf("never got result %s", want)
+		}
+	}
+	select {
+	case res := <-got:
+		t.Errorf("extra result %+v", res)
+	case <-time.After(300 * time.Millisecond):
+	}
+}
+
 func TestRunKeepsLongJob(t *testing.T) {
 	s := startNATS(t, -1, t.TempDir())
 	o, err := detect.NewNatsOrchestrator(s.ClientURL())

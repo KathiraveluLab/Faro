@@ -94,14 +94,21 @@ func run(ctx context.Context, natsURL string, opts ...nats.Option) error {
 					continue
 				}
 
+				meta, err := msg.Metadata()
+				if err != nil {
+					msg.Term()
+					continue
+				}
+
 				// NATS gives the job to another worker after 30 seconds of silence.
 				stillBusy := func() { msg.InProgress() }
-				for _, result := range orchestrator.RunJob(job, stillBusy) {
+				for i, result := range orchestrator.RunJob(job, stillBusy) {
 					stillBusy()
 					reply := nats.NewMsg(detect.ResultSubject)
 					reply.Header.Set(detect.ScanHeader, msg.Header.Get(detect.ScanHeader))
 					reply.Data, _ = json.Marshal(result)
-					if _, err := js.PublishMsg(reply); err != nil {
+					id := fmt.Sprintf("%s-%d-%d", msg.Header.Get(detect.ScanHeader), meta.Sequence.Stream, i)
+					if _, err := js.PublishMsg(reply, nats.MsgId(id)); err != nil {
 						fmt.Printf("Publishing result failed: %v\n", err)
 						msg.NakWithDelay(retryDelay(msg))
 						continue nextJob
