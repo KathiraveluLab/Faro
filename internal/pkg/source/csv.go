@@ -103,17 +103,7 @@ func (s *CsvSource) parse(data []byte) ([]types.Record, error) {
 		return nil, errors.New("not UTF-8 text, save the file as \"CSV UTF-8\"")
 	}
 
-	reader := csv.NewReader(bytes.NewReader(data))
-	reader.Comma = delimiter(data)
-
-	header, err := reader.Read()
-	if errors.Is(err, io.EOF) {
-		return nil, errors.New("the file is empty")
-	}
-	if err != nil {
-		return nil, err
-	}
-	columns, err := findColumns(header)
+	reader, columns, err := readCSVHeader(data)
 	if err != nil {
 		return nil, err
 	}
@@ -169,26 +159,41 @@ func (s *CsvSource) FetchMetadata(patientID string) (types.MedicalImageMetadata,
 	return types.MedicalImageMetadata{}, errors.New("metadata fetching not implemented for CSV source")
 }
 
-// delimiter returns the separator the header row uses. Excel writes semicolons
-// where the comma is the decimal separator.
-func delimiter(data []byte) rune {
-	var counts [256]int
-	quoted := false
-	for _, c := range data {
-		if c == '"' {
-			// An escaped double quote toggles twice, leaving quoted unchanged.
-			quoted = !quoted
-		} else if !quoted {
-			if c == '\n' {
-				break
-			}
-			counts[c]++
+// readCSVHeader returns the reader positioned at the first data row. Try the
+// original delimiter first to preserve ambiguous headers and error messages.
+// Punctuation in extra columns can outnumber the actual separators.
+func readCSVHeader(data []byte) (*csv.Reader, map[string]int, error) {
+	preferred := preferredDelimiter(data)
+	var firstErr error
+	for i, sep := range []rune{preferred, ',', ';', '\t'} {
+		if i > 0 && sep == preferred {
+			continue
+		}
+		reader := csv.NewReader(bytes.NewReader(data))
+		reader.Comma = sep
+		header, err := reader.Read()
+		if errors.Is(err, io.EOF) {
+			return nil, nil, errors.New("the file is empty")
+		}
+		var columns map[string]int
+		if err == nil {
+			columns, err = findColumns(header)
+		}
+		if err == nil {
+			return reader, columns, nil
+		}
+		if i == 0 {
+			firstErr = err
 		}
 	}
+	return nil, nil, firstErr
+}
 
-	best, most := ',', counts[',']
+func preferredDelimiter(data []byte) rune {
+	header, _, _ := bytes.Cut(data, []byte("\n"))
+	best, most := ',', bytes.Count(header, []byte(","))
 	for _, candidate := range []rune{';', '\t'} {
-		if n := counts[candidate]; n > most {
+		if n := bytes.Count(header, []byte(string(candidate))); n > most {
 			best, most = candidate, n
 		}
 	}

@@ -1,6 +1,8 @@
 package source
 
 import (
+	"bytes"
+	"encoding/csv"
 	"faro/internal/pkg/detect"
 	"faro/internal/pkg/types"
 	"os"
@@ -9,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 // writeFile creates a file below dir and returns its path.
@@ -43,10 +46,40 @@ func TestCsvSourceFetchRecords(t *testing.T) {
 		{"semicolons", "id;patient_name;record_text\n1;John Doe;Aspirin 81 mg\n", []types.Record{aspirin}},
 		{"tabs", "id\tpatient_name\trecord_text\n1\tJohn Doe\tAspirin 81 mg\n", []types.Record{aspirin}},
 		{"quoted commas", "id;patient_name;record_text;\"notes,a,b,c,d\"\n1;John Doe;Aspirin 81 mg;example\n", []types.Record{aspirin}},
+		{
+			"quoted semicolon and unquoted commas",
+			"id;patient_name;record_text;\"note;unit\";street,city,state,zip,country\n1;Example;Sample;note;address\n",
+			[]types.Record{record("clinic/1", "clinic", "Example", "Sample")},
+		},
 		{"quoted semicolons", "id,patient_name,record_text,\"notes;a;b;c;d\"\n1,John Doe,Aspirin 81 mg,example\n", []types.Record{aspirin}},
 		{"tabs with quoted commas", "id\tpatient_name\trecord_text\t\"notes,a,b,c,d\"\n1\tJohn Doe\tAspirin 81 mg\texample\n", []types.Record{aspirin}},
 		{"escaped header quotes", "id;\"notes \"\"a,b,c,d,e\"\"\";patient_name;record_text\n1;example;John Doe;Aspirin 81 mg\n", []types.Record{aspirin}},
 		{"multiline header", "\"notes\nmore\";id;patient_name;record_text\nexample;1;John Doe;Aspirin 81 mg\n", []types.Record{aspirin}},
+		{
+			"unquoted competing tabs",
+			"id,patient_name,record_text,a\tb\tc\td\te\n1,John Doe,Aspirin 81 mg,extra\n",
+			[]types.Record{aspirin},
+		},
+		{
+			"tab header with extra semicolons",
+			"id\tpatient_name\trecord_text\ta;b;c;d;e\n1\tJohn Doe\tAspirin 81 mg\textra\n",
+			[]types.Record{aspirin},
+		},
+		{
+			"ambiguous header prefers comma on tie",
+			"id,patient_name,record_text,x;id;patient_name;record_text\n1,John Doe,Aspirin 81 mg,x;2;Jane;Zinc\n",
+			[]types.Record{aspirin},
+		},
+		{
+			"ambiguous header retains semicolon majority",
+			"id,patient_name,record_text,x;id;patient_name;record_text;y\n1,John Doe,Aspirin 81 mg,x;2;Jane;Zinc;y\n",
+			[]types.Record{record("clinic/2", "clinic", "Jane", "Zinc")},
+		},
+		{
+			"multiline fallback preserves source and rows",
+			"\ufeff\"a,b,c,d,e,f\r\nunit\"; SOURCE ;Record_Text;ID;Patient_Name;\"\"\r\nx;Lab;\"a\r\nb\";1;José;\r\ny;;Zinc;2;李;\r\n",
+			[]types.Record{record("clinic/1", "Lab", "José", "a\nb"), record("clinic/2", "clinic", "李", "Zinc")},
+		},
 		{"other order, case and columns", "Record_Text,ward,ID,Patient_Name\nAspirin 81 mg,3B,1,John Doe\n", []types.Record{aspirin}},
 		{"spaces around fields", " id , patient_name , record_text \n 1 , John Doe , Aspirin 81 mg \n", []types.Record{aspirin}},
 		{"cleared rows", "id,patient_name,record_text\n,,\n\n1,John Doe,Aspirin 81 mg\n , ,\n", []types.Record{aspirin}},
@@ -99,6 +132,12 @@ func TestCsvSourceRejectsUnusableFiles(t *testing.T) {
 		{"too many fields", header + "1,Doe, John,Aspirin\n", "line 2"},
 		{"unterminated header quote", "id;patient_name;record_text;\"notes\n", "extraneous or missing \""},
 		{"bare header quote", "id;patient_name;record_text;no\"tes\n", "bare \" in non-quoted-field"},
+		{"duplicate source", "id;patient_name;record_text;source; SOURCE \n", "two source columns"},
+		{"missing text with tabs", "id\tpatient_name\n", "no record_text column"},
+		{"short row after multiline header", "\"a,b,c,d\nmore\";id;patient_name;record_text\nx;1;John\n", "line 3: wrong number of fields"},
+		{"bad quote after fallback", "id;patient_name;record_text;a,b,c,d,e\n1;John;Aspirin;x\n2;Jane;bad\"quote;y\n", "line 3"},
+		// Both headers are valid. A malformed comma row must not switch the schema.
+		{"ambiguous header with short row", "id,patient_name,record_text,x;id;patient_name;record_text\nx;2;Jane;Zinc\n", "line 2: wrong number of fields"},
 		{"open quote", header + "1,John Doe,\"Aspirin\n", "line"},
 		{"latin-1", header + "1,Jos\xe9,Aspirin\n", "not UTF-8"},
 		{"utf-16", "\xff\xfei\x00d\x00,\x00", "not UTF-8"},
@@ -207,4 +246,33 @@ func TestCsvSourceNilAndEmptyPath(t *testing.T) {
 	if _, err := NewCsvSource("", "empty").FetchRecords(); err == nil {
 		t.Fatal("expected error from empty path CsvSource.FetchRecords, got nil")
 	}
+}
+
+// A quoted column containing a literal quote makes the separator unambiguous.
+// Vary the other extra column without changing the records we expect to read.
+func FuzzCSVHeader(f *testing.F) {
+	for _, extra := range []string{"a,b,c,d,e,f", "a;b;c;d;e;f", "a\tb\tc\td\te\tf", "one\n\"two\"", "λ"} {
+		f.Add(extra)
+	}
+	f.Fuzz(func(t *testing.T, extra string) {
+		if !utf8.ValidString(extra) {
+			t.Skip()
+		}
+		for _, sep := range []rune{',', ';', '\t'} {
+			var buf bytes.Buffer
+			w := csv.NewWriter(&buf)
+			w.Comma = sep
+			if err := w.WriteAll([][]string{
+				{"id", "patient_name", "record_text", `note"unit`, "extra:" + extra},
+				{"1", "Example", "Sample", "note", "address"},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			got, err := (&CsvSource{name: "clinic"}).parse(buf.Bytes())
+			want := []types.Record{record("clinic/1", "clinic", "Example", "Sample")}
+			if err != nil || !reflect.DeepEqual(got, want) {
+				t.Fatalf("separator %q: got %+v, %v; want %+v", sep, got, err, want)
+			}
+		}
+	})
 }
