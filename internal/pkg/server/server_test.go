@@ -168,6 +168,47 @@ func TestServerHandlerMultipleInstances(t *testing.T) {
 	}
 }
 
+func TestServerServesEmbeddedAssets(t *testing.T) {
+	t.Chdir(t.TempDir())
+
+	srv := NewServer(storage.NewMemoryStore())
+	h := srv.Handler()
+
+	tests := []struct {
+		path        string
+		wantSubType string
+	}{
+		{path: "/", wantSubType: "text/html"},
+		{path: "/app.js", wantSubType: "javascript"},
+		{path: "/style.css", wantSubType: "text/css"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.path, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodGet, tc.path, nil)
+			h.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("GET %s status = %d, want 200", tc.path, rec.Code)
+			}
+			if rec.Body.Len() == 0 {
+				t.Fatalf("GET %s returned empty body", tc.path)
+			}
+			if ct := rec.Header().Get("Content-Type"); !strings.Contains(ct, tc.wantSubType) {
+				t.Fatalf("GET %s Content-Type = %q, want substring %q", tc.path, ct, tc.wantSubType)
+			}
+		})
+	}
+
+	t.Run("/nonexistent.txt", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/nonexistent.txt", nil)
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("GET /nonexistent.txt status = %d, want 404", rec.Code)
+		}
+	})
+}
+
 func TestHubStopClosesConnectedClients(t *testing.T) {
 	srv := NewServer(storage.NewMemoryStore())
 	go srv.Hub.Run()
