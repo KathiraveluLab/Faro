@@ -60,14 +60,7 @@ func main() {
 	if natsURL == "" {
 		natsURL = nats.DefaultURL
 	}
-	distributed := distribute(natsURL, records, func(res types.SimilarityResult) {
-		store.PutDuplicate(res)
-		if res.PatientUnknown {
-			return
-		}
-		fmt.Printf("Worker result! [%s <-> %s] Similarity: %.2f%%\n", res.RecordA, res.RecordB, res.Score*100)
-		srv.BroadcastDiscovery(res)
-	})
+	distributed := distribute(natsURL, records, handleResults(store, srv))
 
 	// 5. Run Concurrent Discovery (Phase 4) and Broadcast (Phase 7)
 	var finalResults []types.SimilarityResult
@@ -138,6 +131,22 @@ func distribute(natsURL string, records []types.Record, handle func(types.Simila
 		return false
 	}
 	return true
+}
+
+func handleResults(store storage.Store, srv *server.Server) func(types.SimilarityResult) {
+	noted := false
+	return func(res types.SimilarityResult) {
+		store.PutDuplicate(res)
+		if res.PatientUnknown {
+			if !noted {
+				fmt.Println("Some pairs match, but have a record with no patient. The export lists them as \"Patient unknown\".")
+				noted = true
+			}
+			return
+		}
+		fmt.Printf("Worker result! [%s <-> %s] Similarity: %.2f%%\n", res.RecordA, res.RecordB, res.Score*100)
+		srv.BroadcastDiscovery(res)
+	}
 }
 
 // loadFiles reads the records of all the CSV files, to be compared as one set.

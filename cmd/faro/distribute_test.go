@@ -3,20 +3,24 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"io"
+	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"faro/internal/pkg/detect"
+	"faro/internal/pkg/server"
+	"faro/internal/pkg/storage"
 	"faro/internal/pkg/types"
 
-	"github.com/nats-io/nats-server/v2/server"
+	natsserver "github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
 )
 
 func startNATS(t *testing.T) (string, nats.JetStreamContext) {
 	t.Helper()
-	s, err := server.NewServer(&server.Options{Host: "127.0.0.1", Port: -1, JetStream: true, StoreDir: t.TempDir()})
+	s, err := natsserver.NewServer(&natsserver.Options{Host: "127.0.0.1", Port: -1, JetStream: true, StoreDir: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,6 +125,36 @@ func TestDistributeToConnectedWorker(t *testing.T) {
 	}
 	if len(seen) != 10 {
 		t.Errorf("got %d different pairs, want 10", len(seen))
+	}
+}
+
+func TestHandleResultsNotesUnknownPatientOnce(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout := os.Stdout
+	os.Stdout = w
+	store := storage.NewMemoryStore()
+	handle := handleResults(store, server.NewServer(store))
+	handle(types.SimilarityResult{RecordA: "A", RecordB: "B", IsDuplicate: true})
+	handle(types.SimilarityResult{RecordA: "A", RecordB: "C", PatientUnknown: true})
+	handle(types.SimilarityResult{RecordA: "B", RecordB: "C", PatientUnknown: true})
+	os.Stdout = stdout
+	w.Close()
+	out, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if n := strings.Count(string(out), `"Patient unknown"`); n != 1 {
+		t.Errorf("notice printed %d times, want 1:\n%s", n, out)
+	}
+	if n := strings.Count(string(out), "Worker result!"); n != 1 {
+		t.Errorf("%d worker results printed, want 1:\n%s", n, out)
+	}
+	if dups, err := store.GetDuplicates(); err != nil || len(dups) != 3 {
+		t.Errorf("stored %d results, err %v, want 3", len(dups), err)
 	}
 }
 
