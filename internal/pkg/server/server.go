@@ -1,17 +1,23 @@
 package server
 
 import (
+	"embed"
 	"encoding/csv"
 	"encoding/json"
 	"faro/internal/pkg/storage"
 	"faro/internal/pkg/types"
 	"fmt"
-	"github.com/gorilla/websocket"
+	"io/fs"
 	"mime"
 	"net/http"
 	"strings"
 	"sync"
+
+	"github.com/gorilla/websocket"
 )
+
+//go:embed assets
+var embeddedAssets embed.FS
 
 var upgrader = websocket.Upgrader{
 	ReadBufferSize:  1024,
@@ -99,8 +105,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/export", s.handleExport)
 	mux.HandleFunc("/api/resolve", s.handleResolve)
 
-	// Serve static files from the assets directory
-	mux.Handle("/", http.FileServer(http.Dir("internal/pkg/server/assets")))
+	// Serve embedded dashboard assets so the binary works from any directory.
+	assets, err := fs.Sub(embeddedAssets, "assets")
+	if err != nil {
+		panic(err)
+	}
+	mux.Handle("/", http.FileServerFS(assets))
 	return mux
 }
 
