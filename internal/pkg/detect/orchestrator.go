@@ -7,10 +7,10 @@ import (
 	"sync/atomic"
 )
 
-// Job represents a pair of records to be compared by a worker.
+// Job holds two blocks of records to compare. Without RecordsB, RecordsA is compared with itself.
 type Job struct {
-	RecordA types.Record
-	RecordB types.Record
+	RecordsA []types.Record
+	RecordsB []types.Record `json:",omitempty"`
 }
 
 // Orchestrator manages a pool of workers for concurrent duplicate detection.
@@ -30,11 +30,7 @@ func NewOrchestrator(measure SimilarityMeasure, norm Normalizer, workers int) *O
 
 // Run executes the detection process in parallel. Results are in record order.
 func (o *Orchestrator) Run(records []types.Record) []types.SimilarityResult {
-	// Normalize each record once instead of once per pair.
-	prepared := make([]PreparedRecord, len(records))
-	for i, r := range records {
-		prepared[i] = Prepare(r, o.Normalizer)
-	}
+	prepared := o.prepare(records)
 
 	// Each record writes only to its own row, so the workers need no lock.
 	rows := make([][]types.SimilarityResult, len(records))
@@ -47,7 +43,7 @@ func (o *Orchestrator) Run(records []types.Record) []types.SimilarityResult {
 			// Take the next free record until there are none left. Early records
 			// have more pairs than late ones, so fixed shares would be uneven.
 			for i := int(next.Add(1)) - 1; i < len(records); i = int(next.Add(1)) - 1 {
-				rows[i] = o.matches(i, records, prepared)
+				rows[i] = o.matches(i, i+1, records, prepared)
 			}
 		}()
 	}
@@ -56,10 +52,33 @@ func (o *Orchestrator) Run(records []types.Record) []types.SimilarityResult {
 	return slices.Concat(rows...)
 }
 
-// matches compares record i with every later record.
-func (o *Orchestrator) matches(i int, records []types.Record, prepared []PreparedRecord) []types.SimilarityResult {
+func (o *Orchestrator) RunJob(job Job) []types.SimilarityResult {
+	records := slices.Concat(job.RecordsA, job.RecordsB)
+	prepared := o.prepare(records)
 	var found []types.SimilarityResult
-	for j := i + 1; j < len(records); j++ {
+	for i := range job.RecordsA {
+		first := len(job.RecordsA)
+		if len(job.RecordsB) == 0 {
+			first = i + 1
+		}
+		found = append(found, o.matches(i, first, records, prepared)...)
+	}
+	return found
+}
+
+func (o *Orchestrator) prepare(records []types.Record) []PreparedRecord {
+	// Normalize each record once instead of once per pair.
+	prepared := make([]PreparedRecord, len(records))
+	for i, r := range records {
+		prepared[i] = Prepare(r, o.Normalizer)
+	}
+	return prepared
+}
+
+// matches compares record i with the records from first on.
+func (o *Orchestrator) matches(i, first int, records []types.Record, prepared []PreparedRecord) []types.SimilarityResult {
+	var found []types.SimilarityResult
+	for j := first; j < len(records); j++ {
 		score := prepared[i].Score(prepared[j], o.Measure)
 
 		if score > 0.8 {

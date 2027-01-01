@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"faro/internal/pkg/detect"
-	"faro/internal/pkg/types"
 	"fmt"
 	"github.com/nats-io/nats.go"
 	"os"
@@ -47,7 +46,7 @@ func run(ctx context.Context, natsURL string, opts ...nats.Option) error {
 		return err
 	}
 
-	sub, err := subscribeJobs(ctx, js)
+	sub, ackWait, err := subscribeJobs(ctx, js)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil
@@ -55,8 +54,7 @@ func run(ctx context.Context, natsURL string, opts ...nats.Option) error {
 		return err
 	}
 
-	measure := detect.Levenshtein{}
-	normalizer := detect.NewClinicalNormalizer()
+	orchestrator := detect.NewOrchestrator(detect.Levenshtein{}, detect.NewClinicalNormalizer(), 1)
 
 	fmt.Println("Worker ready. Listening for comparison jobs...")
 
@@ -81,13 +79,14 @@ func run(ctx context.Context, natsURL string, opts ...nats.Option) error {
 				}
 				if errors.Is(err, nats.ErrNoResponders) {
 					// NATS lost its data, so the stream and the consumer must be created again.
-					if newSub, err := subscribeJobs(ctx, js); err == nil {
-						sub = newSub
+					if newSub, newWait, err := subscribeJobs(ctx, js); err == nil {
+						sub, ackWait = newSub, newWait
 					}
 				}
 				continue
 			}
 
+		nextJob:
 			for _, msg := range msgs {
 				var job detect.Job
 				if err := json.Unmarshal(msg.Data, &job); err != nil {
@@ -95,39 +94,52 @@ func run(ctx context.Context, natsURL string, opts ...nats.Option) error {
 					continue
 				}
 
-				// Perform comparison
-				a := detect.Prepare(job.RecordA, normalizer)
-				b := detect.Prepare(job.RecordB, normalizer)
-				score := a.Score(b, measure)
+				meta, err := msg.Metadata()
+				if err != nil {
+					msg.Term()
+					continue
+				}
 
-				if score > 0.8 {
-					unknown := a.PatientUnknown(b)
-					result := types.SimilarityResult{
-						RecordA:        job.RecordA.ID,
-						RecordB:        job.RecordB.ID,
-						Score:          score,
-						Algorithm:      measure.Name(),
-						IsDuplicate:    !unknown,
-						PatientUnknown: unknown,
-					}
+				stop := keepAlive(msg, ackWait/3)
+				for i, result := range orchestrator.RunJob(job) {
 					reply := nats.NewMsg(detect.ResultSubject)
 					reply.Header.Set(detect.ScanHeader, msg.Header.Get(detect.ScanHeader))
 					reply.Data, _ = json.Marshal(result)
-					if _, err := js.PublishMsg(reply); err != nil {
+					id := fmt.Sprintf("%s-%d-%d", msg.Header.Get(detect.ScanHeader), meta.Sequence.Stream, i)
+					if _, err := js.PublishMsg(reply, nats.MsgId(id)); err != nil {
 						fmt.Printf("Publishing result failed: %v\n", err)
+						stop()
 						msg.NakWithDelay(retryDelay(msg))
-						continue
+						continue nextJob
 					}
-					if !unknown {
-						fmt.Printf("Duplicate Found: %s <-> %s (%.2f)\n", job.RecordA.ID, job.RecordB.ID, score)
+					if result.IsDuplicate {
+						fmt.Printf("Duplicate Found: %s <-> %s (%.2f)\n", result.RecordA, result.RecordB, result.Score)
 					}
 				}
 
+				stop()
 				// Acknowledge the message
 				msg.Ack()
 			}
 		}
 	}
+}
+
+func keepAlive(msg *nats.Msg, interval time.Duration) (stop func()) {
+	ticker := time.NewTicker(interval)
+	done := make(chan struct{})
+	go func() {
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ticker.C:
+				msg.InProgress()
+			case <-done:
+				return
+			}
+		}
+	}()
+	return func() { close(done) }
 }
 
 // retryWait is how long the worker waits before retrying a NATS call that failed.
@@ -147,7 +159,7 @@ func retryDelay(msg *nats.Msg) time.Duration {
 
 // subscribeJobs creates the pull subscriber for comparison jobs, retrying until
 // NATS answers, ctx is cancelled or the connection is closed.
-func subscribeJobs(ctx context.Context, js nats.JetStreamContext) (*nats.Subscription, error) {
+func subscribeJobs(ctx context.Context, js nats.JetStreamContext) (*nats.Subscription, time.Duration, error) {
 	for {
 		// The worker can start before the master has created the stream.
 		if err := detect.EnsureStream(js); err != nil {
@@ -156,16 +168,19 @@ func subscribeJobs(ctx context.Context, js nats.JetStreamContext) (*nats.Subscri
 
 		sub, err := js.PullSubscribe(detect.JobSubject, "faro-worker")
 		if err == nil {
-			return sub, nil
+			var info *nats.ConsumerInfo
+			if info, err = sub.ConsumerInfo(); err == nil {
+				return sub, info.Config.AckWait, nil
+			}
 		}
 		if errors.Is(err, nats.ErrConnectionClosed) {
-			return nil, err
+			return nil, 0, err
 		}
 		fmt.Printf("Waiting for NATS: %v\n", err)
 
 		select {
 		case <-ctx.Done():
-			return nil, ctx.Err()
+			return nil, 0, ctx.Err()
 		case <-time.After(retryWait):
 		}
 	}

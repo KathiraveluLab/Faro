@@ -55,11 +55,19 @@ func main() {
 		store.PutRecord(r)
 	}
 
-	// 4. Run Concurrent Discovery (Phase 4) and Broadcast (Phase 7)
-	fmt.Println("\nRunning concurrent discovery...")
-	orchestrator := detect.NewOrchestrator(measure, normalizer, 4)
+	// 4. Distributed Mode (Phase 6)
+	natsURL := os.Getenv("NATS_URL")
+	if natsURL == "" {
+		natsURL = nats.DefaultURL
+	}
+	distributed := distribute(natsURL, records, handleResults(store, srv))
 
-	finalResults := orchestrator.Run(records)
+	// 5. Run Concurrent Discovery (Phase 4) and Broadcast (Phase 7)
+	var finalResults []types.SimilarityResult
+	if !distributed {
+		fmt.Println("\nRunning concurrent discovery...")
+		finalResults = detect.NewOrchestrator(measure, normalizer, 4).Run(records)
+	}
 	unknown := 0
 	for _, res := range finalResults {
 		// Save to store
@@ -76,7 +84,7 @@ func main() {
 		fmt.Printf("%d more pairs match, but have a record with no patient. The export lists them as \"Patient unknown\".\n", unknown)
 	}
 
-	// 5. Hierarchical Metadata (Phase 2), on demo studies: CSV files hold no imaging metadata
+	// 6. Hierarchical Metadata (Phase 2), on demo studies: CSV files hold no imaging metadata
 	if len(files) == 0 {
 		fmt.Println("\nChecking Hierarchical Metadata...")
 		src := &source.MockSource{}
@@ -94,36 +102,51 @@ func main() {
 		}
 	}
 
-	// 6. Distributed Mode (Phase 6)
-	natsURL := os.Getenv("NATS_URL")
-	if natsURL == "" {
-		natsURL = nats.DefaultURL
-	}
-	natsOrch, err := detect.NewNatsOrchestrator(natsURL)
-	if err != nil {
-		fmt.Printf("\nNATS not available at %s, running locally only: %v\n", natsURL, err)
-	} else {
-		fmt.Printf("\nNATS found at %s. Distributing jobs...\n", natsURL)
-		defer natsOrch.Close()
-		// Subscribe before publishing jobs: DeliverNew skips results sent earlier.
-		err = natsOrch.SubscribeResults(func(res types.SimilarityResult) {
-			store.PutDuplicate(res)
-			if res.PatientUnknown {
-				return
-			}
-			fmt.Printf("Worker result! [%s <-> %s] Similarity: %.2f%%\n", res.RecordA, res.RecordB, res.Score*100)
-			srv.BroadcastDiscovery(res)
-		})
-		if err != nil {
-			fmt.Printf("Could not subscribe to worker results: %v\n", err)
-		} else if err := natsOrch.PublishJobs(records); err != nil {
-			fmt.Printf("Publishing jobs failed: %v\n", err)
-		}
-	}
-
 	fmt.Println("\nEngine is running. Dashboard active at http://localhost:8089")
 	fmt.Println("Press Ctrl+C to terminate.")
 	select {} // Keep running for the dashboard
+}
+
+func distribute(natsURL string, records []types.Record, handle func(types.SimilarityResult)) bool {
+	natsOrch, err := detect.NewNatsOrchestrator(natsURL)
+	if err != nil {
+		fmt.Printf("\nNATS not available at %s, running locally only: %v\n", natsURL, err)
+		return false
+	}
+	if !natsOrch.HasWorker() {
+		fmt.Printf("\nNATS found at %s, but no free worker. Running locally only.\n", natsURL)
+		natsOrch.Close()
+		return false
+	}
+	fmt.Printf("\nNATS found at %s. Distributing jobs...\n", natsURL)
+	// Subscribe before publishing jobs: DeliverNew skips results sent earlier.
+	if err := natsOrch.SubscribeResults(handle); err != nil {
+		fmt.Printf("Could not subscribe to worker results, running locally: %v\n", err)
+		natsOrch.Close()
+		return false
+	}
+	if err := natsOrch.PublishJobs(records); err != nil {
+		fmt.Printf("Publishing jobs failed, running locally: %v\n", err)
+		natsOrch.Close()
+		return false
+	}
+	return true
+}
+
+func handleResults(store storage.Store, srv *server.Server) func(types.SimilarityResult) {
+	noted := false
+	return func(res types.SimilarityResult) {
+		store.PutDuplicate(res)
+		if res.PatientUnknown {
+			if !noted {
+				fmt.Println("Some pairs match, but have a record with no patient. The export lists them as \"Patient unknown\".")
+				noted = true
+			}
+			return
+		}
+		fmt.Printf("Worker result! [%s <-> %s] Similarity: %.2f%%\n", res.RecordA, res.RecordB, res.Score*100)
+		srv.BroadcastDiscovery(res)
+	}
 }
 
 // loadFiles reads the records of all the CSV files, to be compared as one set.
