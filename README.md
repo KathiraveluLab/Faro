@@ -35,9 +35,9 @@ Faro is structured as modular Go packages:
 If the Go and Docker toolchains are missing in your environment, you can install them via the following commands:
 
 ```bash
-# Install Go 1.21+
+# Install Go: the version in the "go" line of go.mod, or newer (https://go.dev/dl/).
+# The golang-go package of many distributions is older than that.
 sudo apt update
-sudo apt install golang-go
 
 # Install Docker and Docker Compose
 sudo apt install docker.io docker-compose
@@ -117,6 +117,8 @@ To test the Faro cluster locally using Docker Compose:
 **Upgrading:** update the master and all workers together. The master ignores results without a scan ID, and older workers do not send one, so their matches would be missing without an error.
 
 ## Architecture
+See [ARCHITECTURE.md](ARCHITECTURE.md) for how the parts fit together.
+
 Faro is designed as a distributed middleware:
 - **Master Node**: Fetches data from sources and orchestrates comparison jobs.
 - **Worker Node**: Stateless nodes that perform computationally expensive similarity calculations.
