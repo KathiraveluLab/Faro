@@ -52,12 +52,11 @@ func (o *Orchestrator) Run(records []types.Record) []types.SimilarityResult {
 	return slices.Concat(rows...)
 }
 
-func (o *Orchestrator) RunJob(job Job, progress func()) []types.SimilarityResult {
+func (o *Orchestrator) RunJob(job Job) []types.SimilarityResult {
 	records := slices.Concat(job.RecordsA, job.RecordsB)
 	prepared := o.prepare(records)
 	var found []types.SimilarityResult
 	for i := range job.RecordsA {
-		progress()
 		first := len(job.RecordsA)
 		if len(job.RecordsB) == 0 {
 			first = i + 1

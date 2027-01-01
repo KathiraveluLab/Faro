@@ -70,7 +70,7 @@ func startWorker(t *testing.T, url string) (stop func()) {
 			}
 			var job detect.Job
 			json.Unmarshal(msgs[0].Data, &job)
-			for _, res := range orchestrator.RunJob(job, func() {}) {
+			for _, res := range orchestrator.RunJob(job) {
 				data, _ := json.Marshal(res)
 				js.PublishMsg(&nats.Msg{Subject: detect.ResultSubject, Header: msgs[0].Header, Data: data})
 			}

@@ -554,7 +554,7 @@ func TestRunRepeatsNoResultOnRetry(t *testing.T) {
 	}
 }
 
-func TestRunKeepsLongJob(t *testing.T) {
+func TestRunKeepsJobWithSlowRow(t *testing.T) {
 	s := startNATS(t, -1, t.TempDir())
 	o, err := detect.NewNatsOrchestrator(s.ClientURL())
 	if err != nil {
@@ -574,11 +574,11 @@ func TestRunKeepsLongJob(t *testing.T) {
 	if _, err := js.AddConsumer(detect.JobStreamName, &nats.ConsumerConfig{Durable: "faro-worker", AckPolicy: nats.AckExplicitPolicy, AckWait: ackWait}); err != nil {
 		t.Fatal(err)
 	}
-	records := make([]types.Record, 1010)
+	records := make([]types.Record, 101)
 	for i := range records {
-		records[i] = types.Record{ID: fmt.Sprint(i), Attributes: map[string]string{"name": strings.Repeat(string(rune('a'+i%26)), 250)}}
+		records[i] = types.Record{ID: fmt.Sprint(i), Attributes: map[string]string{"name": strings.Repeat(string(rune('a'+i%26)), 2500)}}
 	}
-	data, err := json.Marshal(detect.Job{RecordsA: records[:1000], RecordsB: records[1000:]})
+	data, err := json.Marshal(detect.Job{RecordsA: records[:1], RecordsB: records[1:]})
 	if err != nil {
 		t.Fatal(err)
 	}
